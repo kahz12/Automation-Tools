@@ -398,7 +398,7 @@ def test_the_stored_checksum_matches_what_the_file_decodes_to(library):
         ["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-"],
         check=True, capture_output=True,
     ).stdout
-    assert hashlib.md5(decoded).hexdigest() == stream.md5
+    assert hashlib.md5(decoded, usedforsecurity=False).hexdigest() == stream.md5
 
 
 @needs_ffmpeg

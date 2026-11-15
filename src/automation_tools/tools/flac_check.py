@@ -317,7 +317,8 @@ def verify_md5(path: str, stream: StreamInfo, ffmpeg: str) -> Tuple[Optional[boo
 
     command = [ffmpeg, "-v", "error", "-i", path, "-f", pcm_format, "-"]
     stride = max(stream.bits // 8, 1)
-    digest = hashlib.md5()
+    # FLAC stores an MD5 of the decoded audio: this is the format's own checksum.
+    digest = hashlib.md5(usedforsecurity=False)
     low_bits = 0
     tail = b""
 

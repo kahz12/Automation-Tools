@@ -62,7 +62,7 @@ def test_check_pwned_parses_k_anonymity(monkeypatch):
     import hashlib
 
     pwd = "hunter2"
-    suffix = hashlib.sha1(pwd.encode()).hexdigest().upper()[5:]
+    suffix = hashlib.sha1(pwd.encode(), usedforsecurity=False).hexdigest().upper()[5:]
 
     class FakeResp:
         status_code = 200

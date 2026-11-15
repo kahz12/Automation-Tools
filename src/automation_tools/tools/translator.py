@@ -64,7 +64,8 @@ def _split_leading_newlines(chunk: str) -> "tuple[str, str]":
 
 def _chunk_cache_key(chunk: str, target_lang: str) -> str:
     """Generates a unique MD5 hash for a text chunk and its target language."""
-    h = hashlib.md5(f"{target_lang}::{chunk}".encode("utf-8")).hexdigest()
+    # Cache key only: MD5 is used for lookup, not for security.
+    h = hashlib.md5(f"{target_lang}::{chunk}".encode("utf-8"), usedforsecurity=False).hexdigest()
     return h
 
 

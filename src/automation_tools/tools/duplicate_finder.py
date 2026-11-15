@@ -17,7 +17,8 @@ DEFAULT_EXCLUDES = [".git", "node_modules", "__pycache__", "venv", ".venv", ".ca
 
 def hash_file(filepath: str, chunk_size: int = 8192) -> Optional[str]:
     """MD5 of a file, read in chunks. None if it cannot be read."""
-    hasher = hashlib.md5()
+    # MD5 only fingerprints file contents to spot duplicates; it protects nothing.
+    hasher = hashlib.md5(usedforsecurity=False)
     try:
         with open(filepath, 'rb') as f:
             for chunk in iter(lambda: f.read(chunk_size), b""):

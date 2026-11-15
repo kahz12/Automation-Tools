@@ -19,7 +19,7 @@ def test_hash_file_matches_hashlib(tmp_path):
     f = tmp_path / "note.txt"
     f.write_text("hello")
     assert it.hash_file(str(f)) == hashlib.sha256(b"hello").hexdigest()
-    assert it.hash_file(str(f), "md5") == hashlib.md5(b"hello").hexdigest()
+    assert it.hash_file(str(f), "md5") == hashlib.md5(b"hello", usedforsecurity=False).hexdigest()
 
 
 def test_hash_file_unreadable_returns_none(tmp_path):
@@ -56,7 +56,7 @@ def test_manifest_round_trip(tmp_path):
 
 def test_parse_manifest_detects_md5_and_binary_marker(tmp_path):
     out = tmp_path / "sums.md5"
-    digest = hashlib.md5(b"x").hexdigest()
+    digest = hashlib.md5(b"x", usedforsecurity=False).hexdigest()
     out.write_text(f"{digest} *file.bin\n")
     algorithm, parsed = it.parse_manifest(str(out))
     assert algorithm == "md5"

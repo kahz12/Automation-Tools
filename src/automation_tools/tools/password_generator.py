@@ -27,7 +27,8 @@ def check_pwned(password: str, timeout: float = 5.0) -> Optional[int]:
     except ImportError:
         return None
 
-    sha1 = hashlib.sha1(password.encode("utf-8")).hexdigest().upper()
+    # The HIBP range API requires SHA-1; it only identifies the password and is never stored.
+    sha1 = hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
     prefix, suffix = sha1[:5], sha1[5:]
     try:
         resp = requests.get(

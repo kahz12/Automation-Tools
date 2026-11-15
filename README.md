@@ -6,7 +6,7 @@
 
 Files · Conversion · AI (8 providers) · Web & Multimedia · Encryption · Utilities
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20Termux-lightgrey.svg)]()
 [![License](https://img.shields.io/badge/License-MIT-green.svg)]()
 [![Made with](https://img.shields.io/badge/Made%20with-Textual%20%2B%20AI-purple.svg)]()
@@ -75,7 +75,7 @@ pip install -e .            # add ".[dev]" to get pytest and pyflakes too
 Installing the package registers both `automation-tools` (interactive menu)
 and `atools` (scriptable dispatcher) inside the virtual environment.
 
-> **Requires Python 3.10+.** Optional system programs and platform-specific
+> **Requires Python 3.11+.** Optional system programs and platform-specific
 > install commands are documented in [Dependencies](docs/DEPENDENCIES.md):
 > LibreOffice, ffmpeg, Poppler and clipboard helpers. AI tools additionally
 > need an **API key for one of the eight providers** — see
@@ -274,7 +274,7 @@ pytest --cov=automation_tools      # coverage, as CI measures it
 mypy src/                           # all package modules stay type-clean
 ```
 
-Tests live in `tests/`, exercise temporary directories only (your real files are never touched), and mock all network/API paths (HaveIBeenPwned, the AI providers, yt-dlp, gallery-dl) — so the suite runs fully offline. CI runs them on Python 3.10, 3.12 and 3.13 on Linux plus one run each on Windows and macOS, since path handling and file permissions are where "OS independent" usually turns out to be wishful.
+Tests live in `tests/`, exercise temporary directories only (your real files are never touched), and mock all network/API paths (HaveIBeenPwned, the AI providers, yt-dlp, gallery-dl) — so the suite runs fully offline. CI runs them on Python 3.11, 3.12 and 3.13 on Linux plus one run each on Windows and macOS, since path handling and file permissions are where "OS independent" usually turns out to be wishful.
 
 ---
 

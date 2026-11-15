@@ -580,7 +580,8 @@ def _positive_int(value: str) -> int:
     try:
         number = int(value)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"'{value}' is not a whole number")
+        # argparse only shows this message, which already names the bad value.
+        raise argparse.ArgumentTypeError(f"'{value}' is not a whole number") from None
     if number < 1:
         raise argparse.ArgumentTypeError("must be 1 or more")
     return number
