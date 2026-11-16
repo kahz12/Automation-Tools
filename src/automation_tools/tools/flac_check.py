@@ -1,10 +1,11 @@
+from contextlib import suppress
 from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, int_range
 import hashlib
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import queue
 import threading
 import time
@@ -146,7 +147,7 @@ _VOLUME_RE = re.compile(
 )
 
 
-@dataclass
+@dataclass(slots=True)
 class StreamInfo:
     """What a FLAC says about itself in its own header."""
     sample_rate: int
@@ -157,16 +158,18 @@ class StreamInfo:
 
     @property
     def nyquist(self) -> int:
+        """Highest frequency the sample rate can hold, in Hz."""
         return self.sample_rate // 2
 
     @property
     def duration(self) -> float:
+        """Length in seconds, or 0 if the sample rate is unknown."""
         if not self.sample_rate:
             return 0.0
         return self.samples / float(self.sample_rate)
 
 
-@dataclass
+@dataclass(slots=True)
 class FlacReport:
     """Everything one file's analysis found."""
     path: str
@@ -183,6 +186,7 @@ class FlacReport:
 
     @property
     def format_label(self) -> str:
+        """Bit depth and sample rate, such as '16-bit / 44.1 kHz'."""
         if not self.stream:
             return "?"
         s = self.stream
@@ -190,6 +194,7 @@ class FlacReport:
 
     @property
     def cutoff_label(self) -> str:
+        """Detected frequency cutoff in kHz, or a dash when there is none."""
         if self.cutoff_hz is None:
             return "—"
         return f"{self.cutoff_hz / 1000:g} kHz"
@@ -330,9 +335,10 @@ def verify_md5(path: str, stream: StreamInfo, ffmpeg: str) -> Tuple[Optional[boo
     reader_error: list[BaseException] = []
 
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE,
+        process = subprocess.Popen(command, stdout=subprocess.PIPE,  # nosec B603 - ffmpeg with an argument list
                                     stderr=subprocess.DEVNULL)
-        assert process.stdout is not None
+        if process.stdout is None:  # Popen was called without stdout=PIPE
+            raise RuntimeError("the process has no stdout pipe")
         stdout = process.stdout
 
         def _read_stdout() -> None:
@@ -379,11 +385,9 @@ def verify_md5(path: str, stream: StreamInfo, ffmpeg: str) -> Tuple[Optional[boo
             return None, 0
         reader.join(timeout=1)
     except (subprocess.SubprocessError, OSError, queue.Empty):
-        try:
+        with suppress(NameError, OSError, subprocess.SubprocessError):
             process.kill()  # type: ignore[possibly-undefined]
             process.wait()
-        except (NameError, OSError, subprocess.SubprocessError):
-            pass
         return None, 0
     except cancel.Cancelled:
         process.kill()

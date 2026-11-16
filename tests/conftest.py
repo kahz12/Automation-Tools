@@ -1,4 +1,5 @@
 """Shared pytest fixtures for the Automation-Tools test suite."""
+from pathlib import Path
 import os
 import tempfile
 
@@ -75,7 +76,7 @@ def _symlinks_work() -> bool:
     """Windows needs Developer Mode or admin rights to create one."""
     with tempfile.TemporaryDirectory() as tmp:
         target = os.path.join(tmp, "target")
-        open(target, "w").close()
+        Path(target).write_text("")
         try:
             os.symlink(target, os.path.join(tmp, "link"))
         except (OSError, NotImplementedError, AttributeError):

@@ -1,3 +1,4 @@
+import pytest
 import hashlib
 import os
 
@@ -66,11 +67,8 @@ def test_parse_manifest_detects_md5_and_binary_marker(tmp_path):
 def test_parse_manifest_rejects_garbage(tmp_path):
     out = tmp_path / "bad.txt"
     out.write_text("this is not a manifest\n")
-    try:
+    with pytest.raises(ValueError):
         it.parse_manifest(str(out))
-        assert False, "expected ValueError"
-    except ValueError:
-        pass
 
 
 def test_verify_intact(tmp_path):

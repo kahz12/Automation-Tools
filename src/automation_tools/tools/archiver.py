@@ -18,6 +18,7 @@ from automation_tools.core.logger import (
     print_warning,
 )
 from rich.table import Table
+from contextlib import suppress
 
 # Bundle files and folders into a single compressed archive (a timestamped
 # backup), inspect an archive's contents, or extract one, using only the
@@ -45,7 +46,7 @@ _TAR_MODES: dict[str, Any] = {"tar": "w", "tar.gz": "w:gz", "tar.bz2": "w:bz2"}
 DEFAULT_FORMAT = "zip"
 
 
-@dataclass
+@dataclass(slots=True)
 class ArchiveEntry:
     """One file staged for archiving: its source path and name inside the archive."""
     src: str      # absolute path on disk
@@ -168,10 +169,8 @@ def _partial_path(path: str) -> str:
 
 
 def _remove_quietly(path: str) -> None:
-    try:
+    with suppress(OSError):
         os.remove(path)
-    except OSError:
-        pass
 
 
 def _add_to_zip(zf: zipfile.ZipFile, entry: ArchiveEntry) -> None:
@@ -355,6 +354,7 @@ def extract_archive(
             with zipfile.ZipFile(archive_path) as zf:
                 for info in zf.infolist():
                     def write_zip_member(target: str, rem: int, member: zipfile.ZipInfo = info) -> int:
+                        """Extracts this zip member to target within the remaining size budget."""
                         return _write_zip_member(zf, member, target, rem)
 
                     _plan(info.filename, info.is_dir(), info.file_size, write_zip_member)
@@ -365,6 +365,7 @@ def extract_archive(
                         skipped.append((m.name, "special member (link/device)"))
                         continue
                     def write_tar_member(target: str, rem: int, member: tarfile.TarInfo = m) -> int:
+                        """Extracts this tar member to target within the remaining size budget."""
                         return _write_tar_member(tf, member, target, rem)
 
                     _plan(m.name, m.isdir(), m.size, write_tar_member)
@@ -425,7 +426,7 @@ def _run_create(
 
     try:
         create_archive(entries, output, fmt)
-    except Exception as e:
+    except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as e:
         print_error(f"Failed to create archive: {e}")
         return False
 

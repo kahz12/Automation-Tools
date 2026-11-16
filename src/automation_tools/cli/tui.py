@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from textual.css.query import QueryError
 from datetime import datetime
 from typing import Callable, Optional, cast
 
@@ -159,6 +160,7 @@ class SearchInput(Input):
     ]
 
     def action_to_grid(self) -> None:
+        """Moves focus from the search box to the first visible tool card."""
         cast(AutomationApp, self.app).focus_first_card()
 
 
@@ -175,13 +177,16 @@ class ToolCard(Static):
         self.tool_desc = " ".join(desc.split())  # collapse the 2-line blurb
 
     def on_focus(self) -> None:
+        """Shows this tool's description in the detail line."""
         cast(AutomationApp, self.app).show_detail(self)
 
     def on_click(self) -> None:
+        """Focuses and opens the tool."""
         self.focus()
         cast(AutomationApp, self.app).launch_card(self)
 
     def on_key(self, event: events.Key) -> None:
+        """Enter opens the tool; the arrow keys move between cards."""
         if event.key == "enter":
             event.stop()
             cast(AutomationApp, self.app).launch_card(self)
@@ -316,6 +321,7 @@ Footer {
 
     # ── layout ──────────────────────────────────────────────────────────
     def compose(self) -> ComposeResult:
+        """Banner, search box, detail line and the grid of tool cards."""
         with Vertical(id="hero-wrap"):
             yield Static("", id="hero")
             yield Static("", id="hero-stats")
@@ -341,6 +347,7 @@ Footer {
 
     # ── lifecycle ───────────────────────────────────────────────────────
     def on_mount(self) -> None:
+        """Shows the stats and finishes the layout once the first paint has settled."""
         self.query_one("#empty").display = False
         self._set_stats()
         # Widths/regions aren't final until the first paint settles.
@@ -353,6 +360,7 @@ Footer {
     def on_resize(self, event: events.Resize) -> None:
         # event.size, not self.size: this handler runs before Textual's own,
         # so self.size still holds the previous dimensions here.
+        """Adapts the banner and the grid to the new terminal width."""
         self._relayout(event.size.width)
 
     # ── rendering helpers ────────────────────────────────────────────────
@@ -373,7 +381,7 @@ Footer {
         try:
             home = self.screen_stack[0]
             hero = home.query_one("#hero", Static)
-        except Exception:
+        except QueryError:  # not mounted yet
             return
         width = width or self.size.width or 80
         # Hero banner: full ASCII art when wide, compact title when narrow.
@@ -390,6 +398,7 @@ Footer {
 
     # ── navigation / focus ────────────────────────────────────────────────
     def focus_first_card(self) -> None:
+        """Focuses the first card the search filter leaves visible."""
         for card in self.query(ToolCard):
             if card.display:
                 card.focus()
@@ -434,9 +443,10 @@ Footer {
             self.query_one("#search", Input).focus()
 
     def show_detail(self, card: ToolCard) -> None:
+        """Shows the focused tool's name and description in the detail line."""
         try:
             detail = self.query_one("#detail", Static)
-        except Exception:
+        except QueryError:  # not mounted yet
             return
         desc = f"  —  [#64748b]{card.tool_desc}[/]" if card.tool_desc else ""
         detail.update(
@@ -469,6 +479,7 @@ Footer {
 
     # ── launching ──────────────────────────────────────────────────────────
     def launch_card(self, card: ToolCard) -> None:
+        """Opens the tool's screen and records it in the history."""
         from automation_tools.cli.screens import SCREEN_MAP
         screen_cls = SCREEN_MAP.get(card.raw_label)
         if screen_cls:
@@ -477,12 +488,15 @@ Footer {
 
     # ── actions ──────────────────────────────────────────────────────────
     def action_focus_search(self) -> None:
+        """Moves focus to the search box."""
         self.query_one("#search", Input).focus()
 
     def action_quit_app(self) -> None:
+        """Exits the application."""
         self.exit(None)
 
     def action_handle_escape(self) -> None:
+        """Clears the search, returns focus to the cards, or exits when there is nothing to undo."""
         search = self.query_one("#search", Input)
         if search.value:
             search.value = ""

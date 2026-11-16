@@ -8,6 +8,7 @@ from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
 from automation_tools.core.config import get_downloads_folder, state_path
+from contextlib import suppress
 
 # Define categories and their associated file extensions
 # Note: Keeping Spanish keys to maintain consistency with existing user folders.
@@ -125,7 +126,7 @@ def run_download_organizer(collision_policy: str = "rename") -> bool:
                 console.print(f"Moved: '{filename}' to '[green]{category}[/green]'{renamed}")
                 moves.append({"from": source_path, "to": final_dst})
                 moved_count += 1
-            except Exception as e:
+            except OSError as e:
                 print_error(f"Error moving '{filename}': {e}")
                 failed_count += 1
     finally:
@@ -154,13 +155,15 @@ def undo_from_file(history_path: str) -> bool:
 
     Returns True only if all of them made it back.
     """
-    if not os.path.isfile(history_path):
-        print_error(f"History file not found: {history_path}")
-        return False
+    # Opening directly (rather than checking first) leaves no window for the file
+    # to change between the check and the read.
     try:
         with open(history_path, "r", encoding="utf-8") as f:
             payload = json.load(f)
-    except Exception as e:
+    except FileNotFoundError:
+        print_error(f"History file not found: {history_path}")
+        return False
+    except (OSError, ValueError) as e:
         print_error(f"Corrupt history file: {e}")
         return False
 
@@ -186,7 +189,7 @@ def undo_from_file(history_path: str) -> bool:
                 continue
             shutil.move(src, dst)
             reverted += 1
-        except Exception as e:
+        except OSError as e:
             print_error(f"Error reverting {src}: {e}")
 
     # Keep a partially completed history so a later undo can retry the moves
@@ -194,11 +197,9 @@ def undo_from_file(history_path: str) -> bool:
     # it after the first successful move used to make the remaining moves
     # impossible to recover through the tool.
     if reverted == len(moves):
-        try:
+        with suppress(OSError):
             # Delete history only after every recorded move was reverted.
             os.remove(history_path)
-        except OSError:
-            pass
     print_success(f"Successfully reverted {reverted}/{len(moves)} movements.")
     return reverted == len(moves)
 

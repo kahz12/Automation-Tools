@@ -8,10 +8,15 @@ import csv
 from automation_tools.core import report
 
 
+def _rows(path):
+    with open(path, encoding="utf-8", newline="") as fh:
+        return list(csv.reader(fh))
+
+
 def test_export_rows_writes_a_header_and_every_row(tmp_path):
     out = tmp_path / "r.csv"
     assert report.export_rows(str(out), ["a", "b"], [[1, 2], [3, 4]]) is True
-    assert list(csv.reader(open(out, encoding="utf-8"))) == [
+    assert _rows(out) == [
         ["a", "b"], ["1", "2"], ["3", "4"],
     ]
 
@@ -28,7 +33,7 @@ def test_export_rows_writes_no_stray_blank_lines(tmp_path):
     report.export_rows(str(out), ["a"], [["x"], ["y"]])
     raw = out.read_bytes()
     assert b"\r\r" not in raw and b"\n\n" not in raw
-    assert list(csv.reader(open(out, encoding="utf-8"))) == [["a"], ["x"], ["y"]]
+    assert _rows(out) == [["a"], ["x"], ["y"]]
 
 
 def test_export_rows_reports_a_bad_destination(tmp_path, capsys):
@@ -49,5 +54,5 @@ def test_export_json_reports_unserialisable_data(tmp_path, capsys):
 
 
 def test_is_csv_looks_at_the_extension():
-    assert report.is_csv("/tmp/a.CSV") is True
-    assert report.is_csv("/tmp/a.json") is False
+    assert report.is_csv("/fake/a.CSV") is True
+    assert report.is_csv("/fake/a.json") is False

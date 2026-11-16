@@ -56,9 +56,9 @@ def test_arguments_reach_the_tool_and_the_program_name_reads_right(monkeypatch):
     monkeypatch.setattr(vault, "main", fake_main)
 
     with pytest.raises(SystemExit) as excinfo:
-        dispatch.main(["vault", "/tmp/x", "encrypt", "--shred"])
+        dispatch.main(["vault", "/fake/x", "encrypt", "--shred"])
     assert excinfo.value.code == 0
-    assert seen["argv"] == ["atools vault", "/tmp/x", "encrypt", "--shred"]
+    assert seen["argv"] == ["atools vault", "/fake/x", "encrypt", "--shred"]
 
 
 def test_returning_false_becomes_a_nonzero_exit(monkeypatch):

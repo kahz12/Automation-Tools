@@ -153,9 +153,9 @@ def load_json_config(filename: str = "productos_a_monitorear.json") -> Dict[str,
         "currency_code": "$",
         "decimal_separator": ".",
         "thousands_separator": ",",
-        "telegram_token": "",
+        "telegram_token": "",  # nosec B105 - empty placeholder the user fills in
         "telegram_chat_id": "",
-        "ml_access_token": "",
+        "ml_access_token": "",  # nosec B105 - empty placeholder the user fills in
     }
     
     if not filepath:
@@ -173,6 +173,6 @@ def load_json_config(filename: str = "productos_a_monitorear.json") -> Dict[str,
         settings = {**default_settings, **data.get("settings", {})}
         data["settings"] = settings
         return data
-    except Exception as e:
+    except (OSError, ValueError, AttributeError, TypeError) as e:  # unreadable, not JSON or wrong shape
         print_error(f"Failed to load config file {filename}: {e}")
         return {"settings": default_settings, "products": []}

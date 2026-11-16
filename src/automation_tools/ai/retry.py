@@ -52,6 +52,7 @@ def with_retry(
     for attempt in range(1, max_retries + 1):
         try:
             return cancel.interruptible(call)
+        # Every provider raises its own types: inspect the error to decide whether to retry.
         except Exception as e:
             last_err = e
             if is_rate_limit(e) and attempt < max_retries:

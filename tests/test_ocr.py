@@ -1,4 +1,5 @@
 """Tests for the AI OCR tool. Provider calls are mocked so the suite stays offline."""
+from pathlib import Path
 import os
 
 import pytest
@@ -104,7 +105,7 @@ def test_run_ocr_single_saves_file(tmp_path, make_image, fake_provider):
     out = str(tmp_path / "result.txt")
     ok = ocr.run_ocr(src, out_path=out)
     assert ok is True
-    assert open(out).read() == "HELLO WORLD"
+    assert Path(out).read_text() == "HELLO WORLD"
 
 
 def test_run_ocr_batch_writes_per_image(tmp_path, make_image, fake_provider):

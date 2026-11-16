@@ -97,6 +97,7 @@ def convert_single_file(
 
         console.print(f"Converted: '{input_path}' -> [green]'{output_path}'[/green]")
         return True
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Error converting '{input_path}': {e}")
         return False
@@ -179,13 +180,14 @@ def run_pdf_to_image(input_path: str, output_format: str = "png", dpi: int = 200
                 out = os.path.join(out_dir, f"page_{i:03d}.{fmt}")
                 with Image.open(page_path) as page:
                     image: PillowImage = page
-                    if fmt in ("jpg", "jpeg") and image.mode != "RGB":
+                    if fmt in {"jpg", "jpeg"} and image.mode != "RGB":
                         image = image.convert("RGB")
                     image.save(out, FORMAT_MAP[fmt])
                 console.print(f"  → {out}")
 
         print_success(f"{len(page_paths)} page(s) exported to: {out_dir}")
         return True
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Error converting PDF: {e}")
         return False

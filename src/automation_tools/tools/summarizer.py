@@ -23,6 +23,7 @@ def extract_text_from_pdf(filepath: str) -> Optional[str]:
             cancel.check()
             pages.append(page.extract_text() or "")
         return "\n".join(pages)
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Error reading PDF: {e}")
         return None
@@ -33,7 +34,7 @@ def extract_text_from_txt(filepath: str) -> Optional[str]:
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             return f.read()
-    except Exception as e:
+    except (OSError, UnicodeDecodeError) as e:
         print_error(f"Error reading text file: {e}")
         return None
 
@@ -171,7 +172,7 @@ def run_summarizer(filepath: str, api_key: Optional[str] = None,
                 with open(out_path, "w", encoding="utf-8") as f:
                     f.write(summary)
                 console.print(f"\n[dim]Summary saved to: {out_path}[/dim]")
-            except Exception as e:
+            except OSError as e:
                 print_error(f"Error saving file: {e}")
                 return False
         return True

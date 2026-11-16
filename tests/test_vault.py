@@ -5,6 +5,7 @@ encryption tool is not whether a file survives a round trip, it is what happens
 when the file that comes back has been edited, cut short, rearranged, or
 written by an attacker who chose the header.
 """
+from pathlib import Path
 import base64
 import os
 import struct
@@ -105,7 +106,7 @@ def test_chunk_boundaries_round_trip(tmp_path, size):
 
     back = str(tmp_path / "back.bin")
     vault.decrypt_file(out, STRONG, back, {})
-    assert open(back, "rb").read() == payload
+    assert Path(back).read_bytes() == payload
 
 
 def test_two_files_never_share_a_key_or_a_nonce(tmp_path):
@@ -185,10 +186,10 @@ def test_cutting_the_tail_off_a_file_is_detected(tmp_path):
     vault.encrypt_file(str(src), vault.derive_master_key(STRONG, salt, params),
                        salt, params, out, chunk_log2=10)
 
-    raw = open(out, "rb").read()
+    raw = Path(out).read_bytes()
     frame_len = struct.unpack(">I", raw[vault.HEADER_LEN:vault.HEADER_LEN + 4])[0]
     # Keep the header and exactly one whole frame; drop the rest.
-    open(out, "wb").write(raw[: vault.HEADER_LEN + 4 + frame_len])
+    Path(out).write_bytes(raw[: vault.HEADER_LEN + 4 + frame_len])
 
     with pytest.raises(vault.AUTH_ERRORS):
         vault.decrypt_file(out, STRONG, str(tmp_path / "back.bin"), {})
@@ -204,13 +205,13 @@ def test_reordering_chunks_is_detected(tmp_path):
     vault.encrypt_file(str(src), vault.derive_master_key(STRONG, salt, params),
                        salt, params, out, chunk_log2=10)
 
-    raw = open(out, "rb").read()
+    raw = Path(out).read_bytes()
     body = raw[vault.HEADER_LEN:]
     size = struct.unpack(">I", body[:4])[0]
     first, rest = body[: 4 + size], body[4 + size:]
     second_size = struct.unpack(">I", rest[:4])[0]
     second = rest[: 4 + second_size]
-    open(out, "wb").write(raw[: vault.HEADER_LEN] + second + first + rest[4 + second_size:])
+    Path(out).write_bytes(raw[: vault.HEADER_LEN] + second + first + rest[4 + second_size:])
 
     with pytest.raises(vault.AUTH_ERRORS):
         vault.decrypt_file(out, STRONG, str(tmp_path / "back.bin"), {})
@@ -379,7 +380,7 @@ def test_shred_overwrites_the_bytes_before_unlinking(tmp_path, monkeypatch):
     real_remove = os.remove
 
     def spy(path):
-        seen["content"] = open(path, "rb").read()
+        seen["content"] = Path(path).read_bytes()
         real_remove(path)
 
     monkeypatch.setattr(vault.os, "remove", spy)
@@ -412,14 +413,14 @@ def test_unique_path(tmp_path):
 
 def test_out_path_encrypt_and_decrypt(tmp_path):
     src = str(tmp_path / "f.txt")
-    open(src, "w").close()
+    Path(src).write_text("")
     enc = vault._out_path(src, "encrypt", None)
     assert enc.endswith("f.txt.enc")
     # Decrypt in a clean dir so the restored name doesn't collide with anything.
     sub = tmp_path / "sub"
     sub.mkdir()
     src_enc = str(sub / "g.txt.enc")
-    open(src_enc, "w").close()
+    Path(src_enc).write_text("")
     dec = vault._out_path(src_enc, "decrypt", None)
     assert dec.endswith("g.txt")
 

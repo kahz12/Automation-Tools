@@ -1,3 +1,4 @@
+from contextlib import suppress
 import os
 from automation_tools.core.cli import ArgumentParser, exit_code
 import datetime
@@ -75,6 +76,7 @@ def extract_pdf_metadata(filepath: str) -> Dict[str, Any]:
                 metadata[clean_key] = value
 
         metadata['Number of Pages'] = len(reader.pages)
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Error reading PDF: {e}")
 
@@ -91,14 +93,13 @@ def read_exif(img: "Image.Image") -> Dict[Any, Any]:
     """
     try:
         exif = img.getexif()
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception:
         return {}
     tags: Dict[Any, Any] = dict(exif)
-    try:
+    # An image with no Exif sub-IFD, or a malformed one.
+    with suppress(AttributeError, KeyError, ValueError, OSError):
         tags.update(exif.get_ifd(ExifTags.IFD.Exif))
-    except Exception:
-        # Older Pillow without ExifTags.IFD, or an image with no sub-IFD.
-        pass
     return tags
 
 
@@ -124,6 +125,7 @@ def extract_image_metadata(filepath: str) -> Dict[str, Any]:
                         continue
                     metadata[tag_name] = value
 
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Error reading image: {e}")
 
@@ -173,6 +175,7 @@ def clean_image_exif(filepath: str, out_path: Optional[str] = None) -> Optional[
             clean.save(out_path)
         print_success(f"EXIF removed. Clean image saved at: {out_path}")
         return out_path
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Could not clean EXIF: {e}")
         return None

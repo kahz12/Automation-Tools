@@ -186,12 +186,9 @@ def test_a_missing_sdk_error_is_catchable_by_the_tools(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", no_anthropic)
 
-    try:
+    # What the tools expect. An ImportError escaping, or no error at all, fails the test.
+    with pytest.raises(AIProviderError):
         registry.get_provider(Capability.TEXT, name="anthropic")
-    except AIProviderError:
-        pass  # what the tools expect
-    except ImportError as e:
-        pytest.fail(f"ImportError escaped instead of AIProviderError: {e}")
 
 
 # ── .env.example stays in sync ───────────────────────────────────────────────

@@ -20,6 +20,7 @@ class SummarizerScreen(ProviderFieldMixin, ToolScreen):
     PROVIDER_CAPABILITY = Capability.TEXT
 
     def compose_fields(self) -> ComposeResult:
+        """Input file, provider and where to save the summary."""
         yield Label("File path (PDF or TXT):", classes="field-label")
         yield Input(placeholder="/path/to/file.pdf", id="filepath")
         yield from self.compose_provider_fields()
@@ -30,6 +31,7 @@ class SummarizerScreen(ProviderFieldMixin, ToolScreen):
             yield Input(placeholder="summary.txt", id="out-path")
 
     def on_mount(self) -> None:
+        """Shows the API key field for the provider selected by default."""
         self.refresh_provider_key_field(str(self.query_one("#provider", Select).value))
         self.query_one("#sec-outpath").display = False
 
@@ -38,6 +40,7 @@ class SummarizerScreen(ProviderFieldMixin, ToolScreen):
         self.query_one("#sec-outpath").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the form and summarizes the PDF or TXT file."""
         from automation_tools.tools import summarizer
         filepath = self._ival(self.query_one("#filepath", Input))
         if not filepath:
@@ -61,6 +64,7 @@ class TranslatorScreen(ProviderFieldMixin, ToolScreen):
     PROVIDER_CAPABILITY = Capability.TEXT
 
     def compose_fields(self) -> ComposeResult:
+        """File, target language, provider and where to save the translation."""
         yield Label("File to translate:", classes="field-label")
         yield Input(placeholder="/path/to/file.txt", id="filepath")
         yield Label("Target language:", classes="field-label")
@@ -79,6 +83,7 @@ class TranslatorScreen(ProviderFieldMixin, ToolScreen):
         yield Switch(id="save", value=False)
 
     def on_mount(self) -> None:
+        """Shows the API key field for the provider selected by default."""
         self.refresh_provider_key_field(str(self.query_one("#provider", Select).value))
         self.query_one("#sec-other").display = False
 
@@ -89,6 +94,7 @@ class TranslatorScreen(ProviderFieldMixin, ToolScreen):
         )
 
     async def action_do_run(self) -> None:
+        """Validates the form and translates the file into the chosen language."""
         from automation_tools.tools import translator
         filepath = self._ival(self.query_one("#filepath", Input))
         if not filepath:
@@ -124,14 +130,17 @@ class ReadmeScreen(ProviderFieldMixin, ToolScreen):
     PROVIDER_CAPABILITY = Capability.TEXT
 
     def compose_fields(self) -> ComposeResult:
+        """Project directory and provider for the README draft."""
         yield Label("Project directory:", classes="field-label")
         yield Input(placeholder="/path/to/project", id="dir")
         yield from self.compose_provider_fields()
 
     def on_mount(self) -> None:
+        """Shows the API key field for the provider selected by default."""
         self.refresh_provider_key_field(str(self.query_one("#provider", Select).value))
 
     async def action_do_run(self) -> None:
+        """Validates the directory and drafts a README for the project."""
         from automation_tools.tools import readme_generator
         directory = self._ival(self.query_one("#dir", Input))
         if not directory:
@@ -150,6 +159,7 @@ class OcrScreen(ProviderFieldMixin, ToolScreen):
     PROVIDER_CAPABILITY = Capability.VISION
 
     def compose_fields(self) -> ComposeResult:
+        """Image or folder, layout, language hint, recursion and output for OCR."""
         yield Label("Image file or folder:", classes="field-label")
         yield Input(placeholder="/path/to/scan.png  or  /path/to/folder", id="path")
         yield from self.compose_provider_fields()
@@ -163,9 +173,11 @@ class OcrScreen(ProviderFieldMixin, ToolScreen):
         yield Input(placeholder="leave empty to auto-name / save next to source", id="out-path")
 
     def on_mount(self) -> None:
+        """Shows the API key field for the provider selected by default."""
         self.refresh_provider_key_field(str(self.query_one("#provider", Select).value))
 
     async def action_do_run(self) -> None:
+        """Validates the form and transcribes the image or folder of images."""
         from automation_tools.tools import ocr
         path = self._ival(self.query_one("#path", Input))
         if not path:
@@ -191,6 +203,7 @@ class TranscriberScreen(ProviderFieldMixin, ToolScreen):
     PROVIDER_CAPABILITY = Capability.AUDIO
 
     def compose_fields(self) -> ComposeResult:
+        """Audio or video file, output format and destination for the transcript."""
         yield Label("File path (audio or video):", classes="field-label")
         yield Input(placeholder="/path/to/media.mp3", id="filepath")
         yield Label("Output format:", classes="field-label")
@@ -203,9 +216,11 @@ class TranscriberScreen(ProviderFieldMixin, ToolScreen):
             yield Input(placeholder="transcription.srt", id="out-path")
 
     def on_mount(self) -> None:
+        """Shows the API key field for the provider selected by default."""
         self.refresh_provider_key_field(str(self.query_one("#provider", Select).value))
 
     async def action_do_run(self) -> None:
+        """Validates the form and transcribes the audio or video file."""
         from automation_tools.tools import transcriber
         filepath = self._ival(self.query_one("#filepath", Input))
         if not filepath:

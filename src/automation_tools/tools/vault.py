@@ -9,6 +9,7 @@ import re
 import struct
 from contextlib import contextmanager
 from dataclasses import dataclass
+from contextlib import suppress
 from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
 
 
@@ -115,7 +116,7 @@ MAX_CHUNK_LOG2 = 26           # 64 MiB
 MIN_PASSWORD_LEN = 12
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class KdfParams:
     """scrypt cost parameters, stored in every file so it stays self-describing."""
     n: int
@@ -124,6 +125,7 @@ class KdfParams:
 
     @property
     def memory_bytes(self) -> int:
+        """Memory scrypt needs with these parameters, in bytes."""
         return 128 * self.n * self.r * self.p
 
 
@@ -178,6 +180,7 @@ def _derive_key(password: str, salt: bytes, iterations: int) -> bytes:
 # ── Header ───────────────────────────────────────────────────────────────────
 def pack_header(params: KdfParams, chunk_log2: int, kdf_salt: bytes,
                 file_salt: bytes, nonce_prefix: bytes) -> bytes:
+    """Builds the fixed-size header written at the start of every vault file."""
     return struct.pack(
         HEADER_FMT, MAGIC, VERSION, KDF_SCRYPT, CIPHER_AES256GCM, chunk_log2,
         params.n, params.r, params.p, kdf_salt, file_salt, nonce_prefix,
@@ -230,10 +233,8 @@ def _unique_path(path: str) -> str:
 
 
 def _quiet_remove(path: str) -> None:
-    try:
+    with suppress(OSError):
         os.remove(path)
-    except OSError:
-        pass
 
 
 @contextmanager
@@ -251,10 +252,8 @@ def _atomic_write(path: str):
     try:
         # Best effort: on Android's shared storage the mode is fixed by the
         # mount, but wherever it works a decrypted secret is not world-readable.
-        try:
+        with suppress(OSError):
             os.chmod(tmp, 0o600)
-        except OSError:
-            pass
         yield handle
         handle.flush()
         os.fsync(handle.fileno())
@@ -409,9 +408,8 @@ def _decrypt_v2(handle: BinaryIO, header: bytes, password: str,
             frame,
             _aad(header, counter, final),
         ))
-        if final:
+        if following is None:  # that was the final frame
             return
-        assert following is not None
         frame = following
         counter += 1
 
@@ -630,10 +628,7 @@ def run_vault(
         except AUTH_ERRORS:
             print_error(f"{rel}: wrong password or the file is corrupted/tampered.")
             failed += 1
-        except ValueError as e:
-            print_error(f"{rel}: {e}")
-            failed += 1
-        except Exception as e:
+        except (ValueError, OSError) as e:  # malformed vault file, or a read/write failure
             print_error(f"{rel}: {e}")
             failed += 1
 

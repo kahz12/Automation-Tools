@@ -1,15 +1,16 @@
+from contextlib import suppress
 from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser
 import csv
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import tempfile
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 - safe here, see _parse_xml
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from automation_tools.core.logger import (
     console,
@@ -91,7 +92,7 @@ _FONT_FAMILY = "body"
 _FALLBACK_FONT = "Helvetica"
 
 
-@dataclass
+@dataclass(slots=True)
 class Block:
     """One piece of a document, already stripped of its original formatting.
 
@@ -146,7 +147,9 @@ def _read_xml_from_zip(
         raise ValueError(f"XML member '{member_name}' exceeds maximum allowed size ({max_bytes} bytes)")
     if _UNSAFE_XML_DECL.search(raw):
         raise ValueError(f"Unsafe XML declaration (DOCTYPE/ENTITY) in '{member_name}'")
-    return ET.fromstring(raw)
+    # Python 3.11+ bundles expat >= 2.4.1, which caps entity expansion (billion
+    # laughs, quadratic blowup), and ElementTree never resolves external entities.
+    return ET.fromstring(raw)  # nosec B314
 
 
 def read_docx(path: str) -> List[Block]:
@@ -246,6 +249,7 @@ def read_pptx(path: str) -> List[Block]:
         ]
         # slide10 must not sort before slide2.
         def slide_number(name: str) -> int:
+            """Number in the slide's file name, used to keep the slides in order."""
             match = re.search(r"(\d+)", os.path.basename(name))
             return int(match.group(1)) if match else 0
 
@@ -291,6 +295,7 @@ def read_markdown(path: str) -> List[Block]:
     in_code = False
 
     def flush() -> None:
+        """Closes the paragraph being collected, if there is one."""
         if paragraph:
             blocks.append(Block("p", " ".join(paragraph)))
             paragraph.clear()
@@ -371,6 +376,7 @@ class _Document(FPDF if HAS_FPDF else object):  # type: ignore[misc]
         self.set_auto_page_break(auto=True, margin=18)
 
     def footer(self) -> None:
+        """Page number centred at the bottom of each page."""
         self.set_y(-14)
         self.set_font(self.font_family_name, "", 8)
         self.set_text_color(140, 140, 140)
@@ -388,12 +394,11 @@ def _register_font(pdf: "_Document") -> str:
     for regular, bold in _FONT_CANDIDATES:
         if not os.path.isfile(regular):
             continue
-        try:
+        # Any font fpdf cannot load (missing, unreadable, unsupported): try the next one.
+        with suppress(Exception):
             pdf.add_font(_FONT_FAMILY, "", regular)
             pdf.add_font(_FONT_FAMILY, "B", bold if os.path.isfile(bold) else regular)
             return _FONT_FAMILY
-        except Exception:
-            continue
     return _FALLBACK_FONT
 
 
@@ -474,7 +479,7 @@ def render_pdf(blocks: List[Block], out_path: str, title: Optional[str] = None,
     try:
         os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
         pdf.output(out_path)
-    except Exception as e:
+    except OSError as e:
         print_error(f"Could not write '{out_path}': {e}")
         return False
     return True
@@ -503,7 +508,7 @@ def images_to_pdf(paths: List[str], out_path: str, page_size: str = "a4",
                 img: Any = source_img
                 # PDF has no alpha channel, so flatten onto white rather than
                 # letting Pillow fail or blacken the transparent areas.
-                if img.mode in ("RGBA", "LA", "P"):
+                if img.mode in {"RGBA", "LA", "P"}:
                     img = img.convert("RGBA")
                     canvas = Image.new("RGB", img.size, (255, 255, 255))
                     canvas.paste(img, mask=img.split()[-1])
@@ -523,6 +528,7 @@ def images_to_pdf(paths: List[str], out_path: str, page_size: str = "a4",
                     )
                     page = sheet
                 pages.append(page)
+        # Boundary for untrusted input: decoders raise many types on malformed files.
         except Exception as e:
             print_warning(f"Skipping '{os.path.basename(path)}': {e}")
 
@@ -534,7 +540,7 @@ def images_to_pdf(paths: List[str], out_path: str, page_size: str = "a4",
         os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)
         pages[0].save(out_path, "PDF", resolution=150.0,
                       save_all=True, append_images=pages[1:])
-    except Exception as e:
+    except (OSError, ValueError) as e:
         print_error(f"Could not write '{out_path}': {e}")
         return False
     console.print(f"  [dim]{len(pages)} image(s) placed[/dim]")
@@ -661,6 +667,7 @@ def merge_to_pdf(paths: List[str], out_path: str, use_libreoffice: bool = True,
                     continue
                 writer.append(reader)
                 added += 1
+            # Boundary for untrusted input: decoders raise many types on malformed files.
             except Exception as e:
                 print_warning(f"Skipping '{name}': {e}")
 
@@ -713,6 +720,68 @@ def _default_output(sources: List[str], suffix: str) -> str:
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────
+def _build_document(inputs: List[str], output: Optional[str], *, use_libreoffice: bool,
+                    page_size: str, fit_to_page: bool) -> bool:
+    """Converts the first document among the inputs to PDF."""
+    files = collect_inputs(inputs, only=DOCUMENT_EXTS | IMAGE_EXTS)
+    if not files:
+        print_error("No convertible document found.")
+        return False
+    if len(files) > 1:
+        print_warning(
+            f"{len(files)} files given; converting only '{os.path.basename(files[0])}'. "
+            "Use the merge action to join them into one PDF."
+        )
+    src = files[0]
+    out = output or (os.path.splitext(src)[0] + ".pdf")
+    if os.path.abspath(out) == os.path.abspath(src):
+        print_error("The output would overwrite the source file.")
+        return False
+    print_step(f"Converting '{os.path.basename(src)}' → {out}")
+    if not document_to_pdf(src, out, use_libreoffice=use_libreoffice, page_size=page_size):
+        return False
+    print_success(f"PDF created: {out}")
+    return True
+
+
+def _build_images(inputs: List[str], output: Optional[str], *, use_libreoffice: bool,
+                  page_size: str, fit_to_page: bool) -> bool:
+    """Puts every image among the inputs into one PDF, one per page."""
+    files = collect_inputs(inputs, only=IMAGE_EXTS)
+    if not files:
+        print_error(f"No images found ({', '.join(sorted(IMAGE_EXTS))}).")
+        return False
+    out = output or _default_output(inputs, "_images")
+    print_step(f"Building a PDF from {len(files)} image(s) → {out}")
+    if not images_to_pdf(files, out, page_size=page_size, fit_to_page=fit_to_page):
+        return False
+    print_success(f"PDF created: {out}")
+    return True
+
+
+def _build_merge(inputs: List[str], output: Optional[str], *, use_libreoffice: bool,
+                 page_size: str, fit_to_page: bool) -> bool:
+    """Converts the inputs and joins them into a single PDF."""
+    files = collect_inputs(inputs)
+    if len(files) < 2:
+        print_error("Merging needs at least two files.")
+        return False
+    out = output or _default_output(inputs, "_merged")
+    print_step(f"Merging {len(files)} file(s) → {out}")
+    if not merge_to_pdf(files, out, use_libreoffice=use_libreoffice, page_size=page_size):
+        return False
+    print_success(f"PDF created: {out}")
+    return True
+
+
+# Each action shares one signature, so adding one means adding a function and a row here.
+_ACTIONS: Dict[str, Callable[..., bool]] = {
+    "document": _build_document,
+    "images": _build_images,
+    "merge": _build_merge,
+}
+
+
 def run_pdf_builder(
     action: str,
     inputs: Optional[List[str]] = None,
@@ -737,56 +806,12 @@ def run_pdf_builder(
     if not inputs:
         print_error("At least one input file or folder is required.")
         return False
-
-    if action == "document":
-        files = collect_inputs(inputs, only=DOCUMENT_EXTS | IMAGE_EXTS)
-        if not files:
-            print_error("No convertible document found.")
-            return False
-        if len(files) > 1:
-            print_warning(
-                f"{len(files)} files given; converting only '{os.path.basename(files[0])}'. "
-                "Use the merge action to join them into one PDF."
-            )
-        src = files[0]
-        out = output or (os.path.splitext(src)[0] + ".pdf")
-        if os.path.abspath(out) == os.path.abspath(src):
-            print_error("The output would overwrite the source file.")
-            return False
-        print_step(f"Converting '{os.path.basename(src)}' → {out}")
-        if not document_to_pdf(src, out, use_libreoffice=use_libreoffice,
-                               page_size=page_size):
-            return False
-        print_success(f"PDF created: {out}")
-        return True
-
-    if action == "images":
-        files = collect_inputs(inputs, only=IMAGE_EXTS)
-        if not files:
-            print_error(f"No images found ({', '.join(sorted(IMAGE_EXTS))}).")
-            return False
-        out = output or _default_output(inputs, "_images")
-        print_step(f"Building a PDF from {len(files)} image(s) → {out}")
-        if not images_to_pdf(files, out, page_size=page_size, fit_to_page=fit_to_page):
-            return False
-        print_success(f"PDF created: {out}")
-        return True
-
-    if action == "merge":
-        files = collect_inputs(inputs)
-        if len(files) < 2:
-            print_error("Merging needs at least two files.")
-            return False
-        out = output or _default_output(inputs, "_merged")
-        print_step(f"Merging {len(files)} file(s) → {out}")
-        if not merge_to_pdf(files, out, use_libreoffice=use_libreoffice,
-                            page_size=page_size):
-            return False
-        print_success(f"PDF created: {out}")
-        return True
-
-    print_error(f"Unknown action: '{action}'. Use document, images or merge.")
-    return False
+    build = _ACTIONS.get(action)
+    if build is None:
+        print_error(f"Unknown action: '{action}'. Use document, images or merge.")
+        return False
+    return build(inputs, output, use_libreoffice=use_libreoffice, page_size=page_size,
+                 fit_to_page=fit_to_page)
 
 
 def main() -> None:

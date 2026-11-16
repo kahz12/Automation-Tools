@@ -84,6 +84,7 @@ def ocr_image(
     """Runs OCR on a single image and returns the transcribed text (or None)."""
     try:
         image_bytes, mime_type = _image_to_bytes(path)
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Could not read image '{os.path.basename(path)}': {e}")
         return None
@@ -115,7 +116,7 @@ def _write_text(text: str, out_path: str) -> bool:
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(text)
         return True
-    except Exception as e:
+    except OSError as e:
         print_error(f"Could not write '{out_path}': {e}")
         return False
 

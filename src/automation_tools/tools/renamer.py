@@ -1,3 +1,4 @@
+from contextlib import suppress
 import os
 import re
 import datetime
@@ -29,14 +30,13 @@ def _read_exif(img: "Image.Image") -> dict:
     """
     try:
         exif = img.getexif()
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception:
         return {}
     tags = dict(exif)
-    try:
+    # An image with no Exif sub-IFD, or a malformed one.
+    with suppress(AttributeError, KeyError, ValueError, OSError):
         tags.update(exif.get_ifd(ExifTags.IFD.Exif))
-    except Exception:
-        # Older Pillow without ExifTags.IFD, or an image with no sub-IFD.
-        pass
     return tags
 
 
@@ -44,7 +44,8 @@ def get_file_date(filepath: str) -> datetime.datetime:
     """Original date of a file: EXIF DateTimeOriginal when present, mtime otherwise."""
     date_taken = None
     if HAS_PILLOW:
-        try:
+        # Missing or malformed EXIF date: fall back to the file's mtime.
+        with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
             with Image.open(filepath) as img:
                 exif = _read_exif(img)
                 for tag, value in exif.items():
@@ -52,8 +53,6 @@ def get_file_date(filepath: str) -> datetime.datetime:
                         # Parse EXIF date format
                         date_taken = datetime.datetime.strptime(value, '%Y:%m:%d %H:%M:%S')
                         break
-        except Exception:
-            pass
 
     if not date_taken:
         # Fallback to file system modification time
@@ -89,12 +88,10 @@ def _split_pattern_files(files: List[str], pattern: str) -> Tuple[List[str], Lis
         name, _ = os.path.splitext(f)
         m = regex.match(name)
         if m:
-            try:
+            with suppress(ValueError, IndexError):
                 max_index = max(max_index, int(m.group(1)))
                 matching.append(f)
                 continue
-            except (ValueError, IndexError):
-                pass
         pending.append(f)
     return matching, pending, max_index
 
@@ -352,7 +349,7 @@ def run_massive_rename(
                 try:
                     os.rename(os.path.join(directory, src_name), os.path.join(directory, dst_name))
                     applied += 1
-                except Exception as e:
+                except OSError as e:
                     print_error(f"Error renaming '{src_name}': {e}")
         except cancel.Cancelled:
             # Nothing printed per file here, and renames cannot be undone, so

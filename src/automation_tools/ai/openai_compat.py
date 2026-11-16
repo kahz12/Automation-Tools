@@ -60,6 +60,7 @@ class OpenAICompatProvider:
 
     def _chat(self, messages: List[Dict[str, Any]], model: str) -> Optional[str]:
         def call():
+            """Sends the chat request and returns the reply text."""
             response = self._client.chat.completions.create(model=model, messages=messages)
             self._log_usage(response, model)
             return response.choices[0].message.content
@@ -69,6 +70,7 @@ class OpenAICompatProvider:
     # ── capabilities ────────────────────────────────────────────────────────
     def generate_text(self, prompt: str, *, system: Optional[str] = None,
                       model: Optional[str] = None) -> Optional[str]:
+        """Answers a text prompt, with an optional system message."""
         messages: List[Dict[str, Any]] = []
         if system:
             messages.append({"role": "system", "content": system})
@@ -77,6 +79,7 @@ class OpenAICompatProvider:
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,
                         *, model: Optional[str] = None) -> Optional[str]:
+        """Answers a prompt about an image, sent inline as base64."""
         encoded = base64.b64encode(image_bytes).decode("ascii")
         messages = [{
             "role": "user",
@@ -109,6 +112,7 @@ class OpenAICompatProvider:
         response_format = "srt" if mode == "srt" else "text"
 
         def call():
+            """Uploads the file to the transcription endpoint."""
             with open(filepath, "rb") as handle:
                 return self._client.audio.transcriptions.create(
                     model=target_model, file=handle, response_format=response_format,

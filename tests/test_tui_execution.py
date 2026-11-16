@@ -122,7 +122,7 @@ def test_an_exception_that_looks_like_markup_cannot_take_the_app_down():
 
 
 def test_a_confirm_message_is_shown_as_written():
-    message = "'/tmp/[/x] [copy].pdf' already exists. Overwrite it?"
+    message = "'/fake/[/x] [copy].pdf' already exists. Overwrite it?"
     seen = {}
 
     def ask():

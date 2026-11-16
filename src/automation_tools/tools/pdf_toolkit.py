@@ -52,6 +52,7 @@ def _open_reader(path: str) -> Optional["PdfReader"]:
             )
             return None
         return reader
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Could not read '{path}': {e}")
         return None
@@ -87,7 +88,7 @@ def _write(writer: "PdfWriter", output_path: str) -> bool:
         with open(output_path, "wb") as fh:
             writer.write(fh)
         return True
-    except Exception as e:
+    except OSError as e:
         print_error(f"Could not write '{output_path}': {e}")
         return False
 
@@ -253,11 +254,9 @@ def run_pdf_encrypt(input_path: str, password: str, output_path: Optional[str] =
 
     writer = PdfWriter()
     writer.append(reader)
-    try:
-        writer.encrypt(user_password=password, algorithm="AES-256")
-    except Exception:
-        # Older pypdf, or an unsupported algorithm: fall back to the default cipher.
-        writer.encrypt(user_password=password)
+    # AES-256 only. The old fallback silently switched to pypdf's weaker default
+    # cipher; pypdf>=4 and the required cryptography package always support AES.
+    writer.encrypt(user_password=password, algorithm="AES-256")
     if _write(writer, out):
         print_success(f"Encrypted → '{out}'")
         print_warning("Keep the password safe — there is no way to recover it.")
@@ -274,6 +273,7 @@ def run_pdf_decrypt(input_path: str, password: str, output_path: Optional[str] =
         return False
     try:
         reader = PdfReader(input_path)
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Could not read '{input_path}': {e}")
         return False

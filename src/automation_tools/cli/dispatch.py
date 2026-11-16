@@ -79,7 +79,8 @@ def _run_json(name: str, entry: object, rest: List[str]) -> None:
     error: Optional[str] = None
     try:
         with redirect_stdout(output), redirect_stderr(errors), prompt.confirm_backend(_decline):
-            assert callable(entry)
+            if not callable(entry):
+                raise TypeError(f"'{name}' does not point to a runnable tool")
             result = entry()
             code = exit_code(result)
     except SystemExit as exc:

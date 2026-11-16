@@ -64,6 +64,7 @@ def run_transcriber(
 
 
 def main() -> None:
+    """CLI entry point for the A/V Transcriber."""
     parser = ArgumentParser(description="Audio/Video Transcriber")
     parser.add_argument("filepath", help="Path to the audio or video file")
     parser.add_argument("--mode", choices=["srt", "txt"], default="srt",

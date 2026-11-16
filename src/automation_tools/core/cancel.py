@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import os
 import signal
-import subprocess
+import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, Callable, Dict, Iterator, Optional, TypeVar
 
 T = TypeVar("T")
@@ -98,6 +98,7 @@ class _CheckedReader:
         self._handle = handle
 
     def read(self, size: int = -1) -> Any:
+        """Reads after checking for cancellation, so long copies can be stopped."""
         check()
         return self._handle.read(size)
 
@@ -133,6 +134,7 @@ def interruptible(
     state = {"done": False, "abandoned": False}
 
     def target() -> None:
+        """Runs the call and records its result or exception for the waiting thread."""
         try:
             outcome["result"] = call()
         except BaseException as exc:  # handed over to the waiting thread
@@ -142,10 +144,8 @@ def interruptible(
             tidy_up = state["abandoned"]
         finished.set()
         if tidy_up and on_abandoned is not None and "result" in outcome:
-            try:
+            with suppress(Exception):  # Best effort, and nobody is left to tell.
                 on_abandoned(outcome["result"])
-            except Exception:
-                pass  # Best effort, and nobody is left to tell.
 
     threading.Thread(target=target, daemon=True).start()
     while not finished.wait(_POLL_SECONDS):
@@ -170,13 +170,12 @@ def _terminate(process: "subprocess.Popen[Any]") -> None:
         return
 
     def signal_all(number: int, fallback: Callable[[], None]) -> None:
-        try:
+        """Signals the whole process group, or uses the fallback outside POSIX."""
+        with suppress(OSError):  # It got there first.
             if os.name == "posix":
                 os.killpg(process.pid, number)
             else:
                 fallback()
-        except OSError:
-            pass  # It got there first.
 
     signal_all(signal.SIGTERM, process.terminate)
     try:
@@ -203,7 +202,7 @@ def run(
     """
     event = _event
     if event is None:
-        return subprocess.run(command, check=check, timeout=timeout, **kwargs)
+        return subprocess.run(command, check=check, timeout=timeout, **kwargs)  # nosec B603 - callers pass argument lists; no shell
 
     if event.is_set():
         raise Cancelled()
@@ -221,7 +220,7 @@ def run(
     stdout: Any = None
     stderr: Any = None
 
-    with subprocess.Popen(command, **kwargs) as process:
+    with subprocess.Popen(command, **kwargs) as process:  # nosec B603 - callers pass argument lists; no shell
         pump: Optional[threading.Thread] = None
         if on_line is not None:
             pump = threading.Thread(target=_pump_lines, args=(process, on_line), daemon=True)
@@ -253,14 +252,13 @@ def run(
 
 
 def _pump_lines(process: "subprocess.Popen[Any]", on_line: Callable[[str], None]) -> None:
-    try:
-        assert process.stdout is not None
+    with suppress(OSError, ValueError):  # The pipe went away with the process.
+        if process.stdout is None:  # Popen was called without stdout=PIPE
+            raise RuntimeError("the process has no stdout pipe")
         for raw in process.stdout:
             line = raw.rstrip("\r\n")
             if line.strip():
                 on_line(line)
-    except (OSError, ValueError):
-        pass  # The pipe went away with the process.
 
 
 __all__ = [

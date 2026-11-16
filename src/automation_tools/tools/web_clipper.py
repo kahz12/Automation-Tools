@@ -172,6 +172,7 @@ def _to_markdown(node, base_url: str, include_images: bool) -> str:
     name = node.name.lower()
 
     def children() -> str:
+        """Markdown for all of this node's children."""
         return "".join(_to_markdown(c, base_url, include_images) for c in node.children)
 
     if name in ("script", "style", "noscript"):
@@ -347,6 +348,7 @@ def run_web_clipper(
             console.print(Markdown(document))
         else:
             console.print(document)
+    # Preview only: if the page's Markdown cannot be rendered, show it as plain text.
     except Exception:
         console.print(document)
 
@@ -370,6 +372,7 @@ def run_web_clipper(
 
 # ── CLI ────────────────────────────────────────────────────────────────────────
 def main() -> None:
+    """CLI entry point for the Web Clipper."""
     parser = ArgumentParser(description="Clip a web page's main article to Markdown or text.")
     parser.add_argument("url", help="Page URL.")
     parser.add_argument("--text", action="store_true", help="Output plain text instead of Markdown.")

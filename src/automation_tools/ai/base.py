@@ -44,7 +44,7 @@ class MissingDependencyError(AIProviderError):
     """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ProviderSpec:
     """Everything that varies between providers, as data.
 
@@ -89,12 +89,15 @@ class AIProvider(Protocol):
 
     def generate_text(self, prompt: str, *, system: Optional[str] = None,
                       model: Optional[str] = None) -> Optional[str]:
+        """Returns the model's answer to a text prompt."""
         ...
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,
                         *, model: Optional[str] = None) -> Optional[str]:
+        """Returns the model's answer to a prompt about an image."""
         ...
 
     def transcribe(self, filepath: str, *, mode: str = "srt",
                    model: Optional[str] = None) -> Optional[str]:
+        """Transcribes an audio or video file as SRT subtitles or plain text."""
         ...

@@ -26,7 +26,7 @@ import importlib.util
 import os
 import queue
 import re
-import subprocess
+import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import sys
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -136,16 +136,20 @@ class _YtdlpLogger:
     )
 
     def debug(self, msg: str) -> None:
+        """Drops yt-dlp's debug output."""
         pass
 
     def info(self, msg: str) -> None:
+        """Drops yt-dlp's progress messages."""
         pass
 
     def warning(self, msg: str) -> None:
+        """Shows yt-dlp's warnings, except the expected ones."""
         if not any(expected in msg for expected in self._EXPECTED):
             print_warning(escape(msg))
 
     def error(self, msg: str) -> None:
+        """Shows yt-dlp's errors without their 'ERROR:' prefix."""
         print_error(escape(re.sub(r"^ERROR:\s*", "", msg)))
 
 
@@ -408,7 +412,7 @@ def _download_collection(url: str, media: str, out_root: str, limit: Optional[in
     # can never wait on (or steal keys from) the terminal.
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     try:
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # nosec B603 - gallery-dl with an argument list
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, env=env, text=True,
             encoding="utf-8", errors="replace")
@@ -422,7 +426,8 @@ def _download_collection(url: str, media: str, out_root: str, limit: Optional[in
 
     def _pump() -> None:
         try:
-            assert process.stdout is not None
+            if process.stdout is None:  # Popen was called without stdout=PIPE
+                raise RuntimeError("the process has no stdout pipe")
             for raw in process.stdout:
                 lines.put(raw)
         finally:

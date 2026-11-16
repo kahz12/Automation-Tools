@@ -40,6 +40,7 @@ class SafeConsole(Console):
 
     def _escape_foreign_tags(self, text: str) -> str:
         def fix(match: "re.Match[str]") -> str:
+            """Escapes a [tag] that is not a Rich style, unless it is already escaped."""
             slashes, tag = match.groups()
             if len(slashes) % 2 or self._is_style(tag):
                 return match.group(0)
@@ -47,6 +48,7 @@ class SafeConsole(Console):
         return _TAG_RE.sub(fix, text)
 
     def render_str(self, text: str, **kwargs: Any) -> Text:
+        """Renders the text, treating unknown [tags] as literal text instead of markup."""
         if kwargs.get("markup") is False:
             return super().render_str(text, **kwargs)
         try:

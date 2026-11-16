@@ -16,6 +16,7 @@ class MetadataScreen(ToolScreen):
     TOOL_DESC = "Reveal EXIF data from images and PDF information"
 
     def compose_fields(self) -> ComposeResult:
+        """File to inspect, export and clean-copy options."""
         yield Label("File to inspect (PDF, JPG, PNG, …):", classes="field-label")
         yield Input(placeholder="/path/to/file.jpg", id="filepath")
         yield Label("Export metadata to file?", classes="field-label")
@@ -27,6 +28,7 @@ class MetadataScreen(ToolScreen):
         yield Switch(id="clean", value=False)
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-export").display = False
 
     @on(Switch.Changed, "#export")
@@ -34,6 +36,7 @@ class MetadataScreen(ToolScreen):
         self.query_one("#sec-export").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the form and shows the file's metadata."""
         from automation_tools.tools import metadata
         filepath = self._ival(self.query_one("#filepath", Input))
         if not filepath:
@@ -53,6 +56,7 @@ class PasswordScreen(ToolScreen):
     TOOL_DESC = "Generate passwords, passphrases, and evaluate strength"
 
     def compose_fields(self) -> ComposeResult:
+        """Action and the options to generate passwords, passphrases or check strength."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("🎲  Generate secure password", id="rb-secure", value=True)
@@ -97,6 +101,7 @@ class PasswordScreen(ToolScreen):
             yield Switch(id="check-breach", value=True)
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-phrase").display = False
         self.query_one("#sec-strength").display = False
 
@@ -108,6 +113,7 @@ class PasswordScreen(ToolScreen):
         self.query_one("#sec-strength").display = (rid == "rb-strength")
 
     async def action_do_run(self) -> None:
+        """Generates passwords or passphrases, or evaluates the one entered."""
         from automation_tools.tools import password_generator
         action = self._rval(self.query_one("#action", RadioSet)) or "rb-secure"
 
@@ -172,6 +178,7 @@ class VaultScreen(ToolScreen):
     _weak_ack = ""
 
     def compose_fields(self) -> ComposeResult:
+        """Action, path, password and the encryption options."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("🔒  Encrypt", id="rb-encrypt", value=True)
@@ -198,6 +205,7 @@ class VaultScreen(ToolScreen):
         yield Input(placeholder="(optional)", id="out-dir")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-shred").display = False
 
     @on(RadioSet.Changed, "#action")
@@ -210,6 +218,7 @@ class VaultScreen(ToolScreen):
         self.query_one("#sec-shred").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the password and paths, then encrypts or decrypts."""
         from automation_tools.tools import vault
 
         path = self._ival(self.query_one("#path", Input))
@@ -258,6 +267,7 @@ class IntegrityScreen(ToolScreen):
     TOOL_DESC = "Create a checksum manifest of a folder and verify it later"
 
     def compose_fields(self) -> ComposeResult:
+        """Action, directory, exclusions, algorithm and manifest options."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("🧾  Create a checksum manifest", id="rb-create", value=True)
@@ -289,6 +299,7 @@ class IntegrityScreen(ToolScreen):
         yield Switch(id="hidden", value=False)
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-verify").display = False
 
     @on(RadioSet.Changed, "#action")
@@ -298,6 +309,7 @@ class IntegrityScreen(ToolScreen):
         self.query_one("#sec-verify").display = not is_create
 
     async def action_do_run(self) -> None:
+        """Validates the form and creates or verifies the checksum manifest."""
         from automation_tools.tools import integrity
         directory = self._ival(self.query_one("#dir", Input))
         if not directory:
@@ -339,6 +351,7 @@ class EnvManagerScreen(ToolScreen):
     TOOL_DESC = "Manage, scan, and validate your .env files"
 
     def compose_fields(self) -> ComposeResult:
+        """Action, target path and the template or output path it needs."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("Generate .env.example template", id="rb-generate", value=True)
@@ -357,6 +370,7 @@ class EnvManagerScreen(ToolScreen):
             yield Input(placeholder="Leave empty for <target>.example", id="out-path")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-example-path").display = False
 
     @on(RadioSet.Changed, "#action")
@@ -366,6 +380,7 @@ class EnvManagerScreen(ToolScreen):
         self.query_one("#sec-out-path").display = (rid == "rb-generate")
 
     async def action_do_run(self) -> None:
+        """Validates the form and runs the chosen .env action."""
         from automation_tools.tools import env_manager
         
         target_path = self._ival(self.query_one("#target-path", Input))
@@ -395,6 +410,7 @@ class FileTypeScreen(ToolScreen):
     TOOL_DESC = "Check that files really are what their extension claims"
 
     def compose_fields(self) -> ComposeResult:
+        """Path, recursion, exclusions and report options."""
         yield Label("File or directory to check:", classes="field-label")
         yield Input(placeholder="/path/to/folder", id="path")
         yield Label("Recurse into subfolders?", classes="field-label")
@@ -410,6 +426,7 @@ class FileTypeScreen(ToolScreen):
             yield Input(placeholder="file_types.csv", id="export-path")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-export").display = False
 
     @on(Switch.Changed, "#export")
@@ -417,6 +434,7 @@ class FileTypeScreen(ToolScreen):
         self.query_one("#sec-export").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the form and checks each file against its extension."""
         from automation_tools.tools import file_type
         path = self._ival(self.query_one("#path", Input))
         if not path:
@@ -444,6 +462,7 @@ class FlacCheckScreen(ToolScreen):
     TOOL_DESC = "Check whether .flac files really hold lossless audio"
 
     def compose_fields(self) -> ComposeResult:
+        """Path, recursion, exclusions and verification and report options."""
         yield Label("FLAC file or music folder:", classes="field-label")
         yield Input(placeholder="/path/to/music", id="path")
         yield Label("Recurse into subfolders?", classes="field-label")
@@ -467,6 +486,7 @@ class FlacCheckScreen(ToolScreen):
             yield Input(placeholder="flac_report.csv", id="export-path")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-spectrograms").display = False
         self.query_one("#sec-export").display = False
 
@@ -479,6 +499,7 @@ class FlacCheckScreen(ToolScreen):
         self.query_one("#sec-export").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the form and checks whether the FLAC files are really lossless."""
         from automation_tools.tools import flac_check
         path = self._ival(self.query_one("#path", Input))
         if not path:

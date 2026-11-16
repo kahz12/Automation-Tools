@@ -5,6 +5,7 @@ media far larger than Whisper's per-file limit.
 """
 from __future__ import annotations
 
+from contextlib import suppress
 import time
 from typing import Any, Optional
 
@@ -46,6 +47,7 @@ class GeminiProvider:
 
     def _generate(self, contents: Any, model: str) -> Optional[str]:
         def call():
+            """Sends the request and returns the reply text."""
             response = self._client.models.generate_content(model=model, contents=contents)
             self._log_usage(response, model)
             return response.text
@@ -68,12 +70,14 @@ class GeminiProvider:
     # ── capabilities ────────────────────────────────────────────────────────
     def generate_text(self, prompt: str, *, system: Optional[str] = None,
                       model: Optional[str] = None) -> Optional[str]:
+        """Answers a text prompt. The system message, if any, is prepended to it."""
         if system:
             prompt = f"{system}\n\n{prompt}"
         return self._generate(prompt, self._model(Capability.TEXT, model))
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,
                         *, model: Optional[str] = None) -> Optional[str]:
+        """Answers a prompt about an image."""
         from google.genai import types
 
         part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
@@ -93,6 +97,7 @@ class GeminiProvider:
                 # Abandoned mid-upload, it may still land. Delete it if it does.
                 on_abandoned=lambda landed: self._client.files.delete(name=landed.name),
             )
+        # SDK boundary: the client raises many error types; report and carry on.
         except Exception as e:
             print_error(f"Failed to upload file: {e}")
             return None
@@ -115,10 +120,9 @@ class GeminiProvider:
                 )
             return self._generate([uploaded, prompt], self._model(Capability.AUDIO, model))
         finally:
-            try:
+            # Best-effort cleanup: a failed delete must not hide the result.
+            with suppress(Exception):
                 self._client.files.delete(name=uploaded.name)
-            except Exception:
-                pass
 
     def _wait_for_active(self, file_name: str, timeout: float, poll_interval: float) -> bool:
         """Polls until the upload reports ACTIVE. False on FAILED or timeout."""
@@ -132,6 +136,7 @@ class GeminiProvider:
                 if "FAILED" in state:
                     print_error("Gemini failed to process the media file.")
                     return False
+            # SDK boundary: a failed poll is retried on the next tick.
             except Exception as e:
                 print_warning(f"Error checking file state: {e}")
             cancel.sleep(poll_interval)

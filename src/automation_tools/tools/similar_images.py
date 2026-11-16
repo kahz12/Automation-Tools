@@ -54,7 +54,7 @@ DEFAULT_THRESHOLD = 5
 MAX_THRESHOLD = 64
 
 
-@dataclass
+@dataclass(slots=True)
 class ImageInfo:
     """One scanned image and everything needed to rank it inside its group."""
     path: str
@@ -65,6 +65,7 @@ class ImageInfo:
 
     @property
     def pixels(self) -> int:
+        """Width times height."""
         return self.width * self.height
 
 
@@ -93,6 +94,7 @@ def dhash(path: str, size: int = HASH_SIZE) -> Optional[Tuple[int, int, int]]:
             # would do as well but is deprecated from Pillow 14.
             small = img.convert("L").resize((size + 1, size), Image.Resampling.LANCZOS)
             pixels = small.tobytes()
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception:
         return None
 
@@ -156,12 +158,14 @@ def group_similar(images: List[ImageInfo], threshold: int = DEFAULT_THRESHOLD) -
     parent = list(range(len(images)))
 
     def find(i: int) -> int:
+        """Root of i's group, halving the path on the way (union-find)."""
         while parent[i] != i:
             parent[i] = parent[parent[i]]
             i = parent[i]
         return i
 
     def union(a: int, b: int) -> None:
+        """Merges the groups of a and b."""
         root_a, root_b = find(a), find(b)
         if root_a != root_b:
             parent[root_b] = root_a
@@ -185,6 +189,7 @@ def group_similar(images: List[ImageInfo], threshold: int = DEFAULT_THRESHOLD) -
         tree: List[Tuple[int, int, Dict[int, int]]] = []
 
         def insert(value: int, representative: int) -> None:
+            """Adds a hash and the image it represents to the BK-tree."""
             if not tree:
                 tree.append((value, representative, {}))
                 return
@@ -200,6 +205,7 @@ def group_similar(images: List[ImageInfo], threshold: int = DEFAULT_THRESHOLD) -
                 node = child
 
         def query(value: int) -> List[int]:
+            """Images whose hash is within the threshold of value, found by walking the BK-tree."""
             matches: List[int] = []
             pending = [0]
             while pending:

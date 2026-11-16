@@ -18,7 +18,7 @@ def read_file(filepath: str) -> Optional[str]:
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             return f.read()
-    except Exception as e:
+    except (OSError, UnicodeDecodeError) as e:
         print_error(f"Error reading file: {e}")
         return None
 
@@ -163,7 +163,7 @@ Strict Rules:
             with open(out_path, "w", encoding="utf-8") as f:
                 f.write(translation)
             console.print(f"\n[dim]Translation saved to: {out_path}[/dim]")
-        except Exception as e:
+        except OSError as e:
             print_error(f"Error saving file: {e}")
             return False
     return bool(translation)

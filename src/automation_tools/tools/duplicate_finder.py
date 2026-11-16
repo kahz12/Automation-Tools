@@ -25,7 +25,7 @@ def hash_file(filepath: str, chunk_size: int = 8192) -> Optional[str]:
                 cancel.check()
                 hasher.update(chunk)
         return hasher.hexdigest()
-    except Exception as e:
+    except OSError as e:
         print_error(f"Error reading {filepath}: {e}")
         return None
 
@@ -152,7 +152,7 @@ def run_duplicate_finder(
                     os.remove(p)
                     deleted += 1
                     console.print(f"[dim]Deleted: {p}[/dim]")
-                except Exception as e:
+                except OSError as e:
                     print_error(f"Error deleting {p}: {e}")
                     delete_ok = False
 

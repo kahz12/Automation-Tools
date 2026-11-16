@@ -18,6 +18,7 @@ class ConverterScreen(ToolScreen):
     TOOL_DESC = "Convert images between formats or render PDF pages to images"
 
     def compose_fields(self) -> ComposeResult:
+        """Mode, input path and output options for image or PDF-to-image conversion."""
         yield Label("Mode:", classes="field-label")
         with RadioSet(id="mode"):
             yield RadioButton("🖼️   Convert image or folder", id="rb-img", value=True)
@@ -46,6 +47,7 @@ class ConverterScreen(ToolScreen):
             yield Input(placeholder="200", id="dpi")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-pdf-opts").display = False
         self.query_one("#sec-quality").display = False
 
@@ -61,6 +63,7 @@ class ConverterScreen(ToolScreen):
         self.query_one("#sec-quality").display = rid in ("rb-jpg", "rb-webp")
 
     async def action_do_run(self) -> None:
+        """Validates the form and converts the images, or renders the PDF pages."""
         from automation_tools.tools import converter
         path = self._ival(self.query_one("#path", Input))
         if not path:
@@ -92,6 +95,7 @@ class ImageProcessorScreen(ToolScreen):
     TOOL_DESC = "Batch resize, compress or watermark images. Originals are kept"
 
     def compose_fields(self) -> ComposeResult:
+        """Operation, input, output folder and the resize, compress or watermark options."""
         yield Label("Operation:", classes="field-label")
         with RadioSet(id="op"):
             yield RadioButton("📐  Resize", id="rb-resize", value=True)
@@ -130,6 +134,7 @@ class ImageProcessorScreen(ToolScreen):
         yield Input(placeholder="(optional)", id="out-dir")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-compress").display = False
         self.query_one("#sec-watermark").display = False
 
@@ -141,6 +146,7 @@ class ImageProcessorScreen(ToolScreen):
         self.query_one("#sec-watermark").display = (rid == "rb-watermark")
 
     async def action_do_run(self) -> None:
+        """Validates the form and resizes, compresses or watermarks the images."""
         from automation_tools.tools import image_processor
 
         path = self._ival(self.query_one("#path", Input))
@@ -211,6 +217,7 @@ class PdfConverterScreen(ToolScreen):
     TOOL_DESC = "Convert a document, bundle images, or merge several files into one PDF"
 
     def compose_fields(self) -> ComposeResult:
+        """Action, page size and the inputs for document, image or merge conversion."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("📄  Convert one document to PDF", id="rb-document", value=True)
@@ -256,6 +263,7 @@ class PdfConverterScreen(ToolScreen):
     _SECTIONS = ("document", "images", "merge")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         for name in self._SECTIONS:
             if name != "document":
                 self.query_one(f"#sec-{name}").display = False
@@ -272,6 +280,7 @@ class PdfConverterScreen(ToolScreen):
         return [item.strip() for item in value.split(",") if item.strip()]
 
     async def action_do_run(self) -> None:
+        """Validates the form and builds the PDF for the chosen action."""
         from automation_tools.tools import pdf_builder
         out: Optional[str] = None
         action = (self._rval(self.query_one("#action", RadioSet)) or "rb-document").replace("rb-", "")
@@ -316,6 +325,7 @@ class PdfToolkitScreen(ToolScreen):
     TOOL_DESC = "Merge, split, extract, rotate, encrypt or decrypt PDF files"
 
     def compose_fields(self) -> ComposeResult:
+        """Operation and its inputs: merge, split, extract, rotate, encrypt or decrypt."""
         yield Label("Operation:", classes="field-label")
         with RadioSet(id="op"):
             yield RadioButton("🔗  Merge several PDFs into one", id="rb-merge", value=True)
@@ -383,6 +393,7 @@ class PdfToolkitScreen(ToolScreen):
     _SECTIONS = ("merge", "split", "extract", "rotate", "encrypt", "decrypt")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         for name in self._SECTIONS:
             if name != "merge":
                 self.query_one(f"#sec-{name}").display = False
@@ -395,6 +406,7 @@ class PdfToolkitScreen(ToolScreen):
             self.query_one(f"#sec-{name}").display = (name == selected)
 
     async def action_do_run(self) -> None:
+        """Validates the form and runs the chosen PDF operation."""
         from automation_tools.tools import pdf_toolkit
         out: Optional[str] = None
         pages: Optional[str] = None

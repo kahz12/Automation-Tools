@@ -130,15 +130,18 @@ class ArgumentParser(argparse.ArgumentParser):
     """Argument parser that registers compatible bilingual option aliases."""
 
     def add_argument(self, *option_strings: str, **kwargs: Any) -> argparse.Action:
+        """Registers the option under the given spellings and all their aliases."""
         return super().add_argument(*_with_aliases(option_strings), **kwargs)
 
     def add_mutually_exclusive_group(self, **kwargs: Any) -> Any:
         # A group has its own add_argument, which never passes through the
         # override above, so options declared on one would lose their aliases.
+        """A mutually exclusive group whose options also get their aliases."""
         group = super().add_mutually_exclusive_group(**kwargs)
         add_argument = group.add_argument
 
         def add_with_aliases(*option_strings: str, **options: Any) -> argparse.Action:
+            """Adds an option to the group with its aliases."""
             return add_argument(*_with_aliases(option_strings), **options)
 
         group.add_argument = add_with_aliases  # type: ignore[method-assign,assignment]
@@ -156,6 +159,7 @@ def int_range(
     full check before dying in time.sleep.
     """
     def parse(text: str) -> int:
+        """Parses a whole number and checks that it is within the range."""
         try:
             value = int(text)
         except ValueError:

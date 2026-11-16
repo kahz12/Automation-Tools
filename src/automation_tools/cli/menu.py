@@ -3,6 +3,7 @@ import json
 from automation_tools.core.logger import console, setup_logger
 from automation_tools.core.config import load_environment, state_path
 from automation_tools.cli.tui import AutomationApp
+from contextlib import suppress
 
 HISTORY_FILE = state_path(".menu_history.json")
 HISTORY_MAX = 5
@@ -12,7 +13,7 @@ def _load_history() -> list:
     try:
         with open(HISTORY_FILE, "r", encoding="utf-8") as f:
             history = json.load(f)
-    except Exception:
+    except (OSError, ValueError):  # missing, unreadable or not JSON
         return []
     # Valid JSON is not necessarily our JSON, and anything else here would
     # stop the menu from opening at all.
@@ -22,16 +23,14 @@ def _load_history() -> list:
 
 
 def _save_history(names: list) -> None:
-    try:
+    # History is a convenience: failing to save it must not break the menu.
+    with suppress(OSError):
         with open(HISTORY_FILE, "w", encoding="utf-8") as f:
             json.dump(names[:HISTORY_MAX], f)
-    except Exception:
-        pass
 
 
 def _record_use(name: str) -> None:
-    history = [n for n in _load_history() if n != name]
-    history.insert(0, name)
+    history = [name, *(n for n in _load_history() if n != name)]
     _save_history(history)
 
 
@@ -78,12 +77,11 @@ MENU_ENTRIES = [
 
 
 def main_menu() -> None:
+    """Opens the interactive menu and says goodbye on exit."""
     setup_logger()
     load_environment()
-    try:
+    with suppress(KeyboardInterrupt):
         AutomationApp(MENU_ENTRIES, _load_history(), record_use=_record_use).run()
-    except KeyboardInterrupt:
-        pass
     console.print()
     console.print("[bold #a78bfa]See you later![/] 👋")
 

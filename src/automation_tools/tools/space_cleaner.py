@@ -7,6 +7,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from contextlib import suppress
 from typing import Iterable, List, Optional, Tuple
 
 from rich.table import Table
@@ -92,11 +93,11 @@ def _disk_free(path: str) -> int:
     """Returns the available bytes on the filesystem containing the given path."""
     try:
         return shutil.disk_usage(path).free
-    except Exception:
+    except OSError:
         return 0
 
 
-@dataclass
+@dataclass(slots=True)
 class CleanItem:
     """Represents a file or directory identified for cleaning."""
     path: str
@@ -105,7 +106,7 @@ class CleanItem:
     is_dir: bool = False
 
 
-@dataclass
+@dataclass(slots=True)
 class ScanReport:
     """Aggregates all items found during a scan."""
     junk: List[CleanItem] = field(default_factory=list)
@@ -221,12 +222,11 @@ def scan(
                 filename in JUNK_FILES
                 or os.path.splitext(filename)[1].lower() in JUNK_EXTENSIONS
             ):
-                try:
+                # Vanished or unreadable while scanning: skip it.
+                with suppress(OSError):
                     report.junk.append(
                         CleanItem(fp, os.path.getsize(fp), "junk", is_dir=False)
                     )
-                except OSError:
-                    pass
                 continue
 
             # Skip files already accounted for within a detected junk directory.
@@ -294,7 +294,7 @@ def _delete_item(item: CleanItem) -> Tuple[bool, Optional[str]]:
         else:
             os.remove(item.path)
         return True, None
-    except Exception as e:
+    except OSError as e:
         return False, str(e)
 
 
@@ -344,7 +344,7 @@ def export_report(report: ScanReport, out_path: str) -> None:
                     ensure_ascii=False,
                 )
         print_success(f"Report exported to: {out_path}")
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:  # write failure or a value JSON cannot encode
         print_error(f"Failed to export report: {e}")
 
 

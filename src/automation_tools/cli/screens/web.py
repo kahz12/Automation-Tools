@@ -9,6 +9,7 @@ from textual.widgets import Input, Label, RadioButton, RadioSet, Switch
 
 
 from automation_tools.cli.screens.base import ToolScreen
+from contextlib import suppress
 
 
 # ── 2. Price Monitor ───────────────────────────────────────────────────────
@@ -17,6 +18,7 @@ class MonitorScreen(ToolScreen):
     TOOL_DESC = "Track prices on MercadoLibre and Amazon"
 
     def compose_fields(self) -> ComposeResult:
+        """Run the price check, or show where the configuration lives."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("⚡  Run a check right now", id="rb-now", value=True)
@@ -24,6 +26,7 @@ class MonitorScreen(ToolScreen):
             yield RadioButton("📝  View configuration file path", id="rb-config")
 
     async def action_do_run(self) -> None:
+        """Runs the price monitor, or explains where to put its configuration."""
         from automation_tools.tools import monitor
         from automation_tools.core.config import config_search_paths, find_config_file
         action = self._rval(self.query_one("#action", RadioSet)) or "rb-now"
@@ -38,11 +41,9 @@ class MonitorScreen(ToolScreen):
                 if cfg:
                     console.print(f"[bold #22d3ee]Config file:[/] {cfg}")
                     console.print("[#22c55e]✓ Path exists on disk.[/]")
-                    try:
+                    with suppress(OSError):
                         size = os.path.getsize(cfg)
                         console.print(f"[dim #94a3b8]Size: {size} bytes[/]")
-                    except OSError:
-                        pass
                 else:
                     console.print("[#f59e0b]⚠ No config file yet.[/] Nothing creates one for you: "
                                   "copy productos_a_monitorear.example.json to any of these:")
@@ -62,6 +63,7 @@ class YoutubeScreen(ToolScreen):
     TOOL_DESC = "Download videos and audio in maximum quality"
 
     def compose_fields(self) -> ComposeResult:
+        """URL, download mode and whether to fetch the whole playlist."""
         yield Label("Video or playlist URL:", classes="field-label")
         yield Input(placeholder="https://youtube.com/watch?v=...", id="url")
         yield Label("Download mode:", classes="field-label")
@@ -72,6 +74,7 @@ class YoutubeScreen(ToolScreen):
         yield Switch(id="playlist", value=False)
 
     async def action_do_run(self) -> None:
+        """Validates the URL and downloads the video, audio or playlist."""
         from automation_tools.tools import youtube_downloader
         url = self._ival(self.query_one("#url", Input))
         if not url:
@@ -94,6 +97,7 @@ class InstagramScreen(ToolScreen):
     TOOL_DESC = "Download photos, videos and reels from posts, profiles and stories"
 
     def compose_fields(self) -> ComposeResult:
+        """Link or username, what to download, post limit and cookies file."""
         from automation_tools.core.config import get_env_var
         from automation_tools.tools.instagram_downloader import COOKIES_ENV
 
@@ -115,6 +119,7 @@ class InstagramScreen(ToolScreen):
                     placeholder="~/instagram_cookies.txt", id="cookies")
 
     async def action_do_run(self) -> None:
+        """Validates the link and downloads the requested media."""
         from automation_tools.tools import instagram_downloader
         url = self._ival(self.query_one("#url", Input))
         if not url:
@@ -149,6 +154,7 @@ class WebClipperScreen(ToolScreen):
     TOOL_DESC = "Save a web page's main article as clean Markdown or text"
 
     def compose_fields(self) -> ComposeResult:
+        """URL, output format, saving and image options."""
         yield Label("Page URL:", classes="field-label")
         yield Input(placeholder="https://example.com/article", id="url")
         yield Label("Output format:", classes="field-label")
@@ -175,6 +181,7 @@ class WebClipperScreen(ToolScreen):
         self.query_one("#sec-out").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the URL and saves the page's main article."""
         from automation_tools.tools import web_clipper
         url = self._ival(self.query_one("#url", Input))
         if not url:

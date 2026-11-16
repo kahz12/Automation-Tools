@@ -124,7 +124,7 @@ def test_an_unreadable_folder_is_skipped_not_raised(tmp_path):
     try:
         found = names(fs.walk_files(str(tmp_path)), tmp_path)
     finally:
-        os.chmod(locked, 0o755)
+        os.chmod(locked, 0o700)  # owner-only is enough for the cleanup
     assert "ok.txt" in found
 
 

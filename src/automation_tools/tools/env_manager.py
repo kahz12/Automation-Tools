@@ -166,6 +166,7 @@ def run_env_manager(
 
 
 def main() -> None:
+    """CLI entry point for the Dotenv Manager."""
     parser = ArgumentParser(description="Dotenv & Config Manager")
     parser.add_argument("action", choices=["generate", "scan", "validate"], help="Action to perform")
     parser.add_argument("target_path", help="Path to a .env file or directory (for scanning)")

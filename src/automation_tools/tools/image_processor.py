@@ -1,3 +1,4 @@
+from contextlib import suppress
 from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 import os
@@ -60,10 +61,8 @@ def human_size(n: int) -> str:
 def _load_font(size: int) -> Any:
     """Loads a scalable TrueType font, falling back to Pillow's default."""
     for path in _FONT_CANDIDATES:
-        try:
+        with suppress(OSError):  # font not installed or unreadable: try the next one
             return ImageFont.truetype(path, size)
-        except Exception:
-            continue
     return ImageFont.load_default()
 
 
@@ -107,12 +106,8 @@ def _apply_watermark(
     font_size = max(14, base.width // 22)
     font = _load_font(font_size)
 
-    # Measure the text box (textbbox is available on modern Pillow).
-    try:
-        bbox = draw.textbbox((0, 0), text, font=font)
-        text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    except Exception:
-        text_w, text_h = draw.textlength(text, font=font), font_size
+    bbox = draw.textbbox((0, 0), text, font=font)
+    text_w, text_h = bbox[2] - bbox[0], bbox[3] - bbox[1]
 
     margin = max(8, base.width // 50)
     positions = {
@@ -181,6 +176,7 @@ def _process_one(
 
         new_bytes = os.path.getsize(output_path)
         return True, original_bytes, new_bytes
+    # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
         print_error(f"Error processing '{os.path.basename(input_path)}': {e}")
         return False, 0, 0

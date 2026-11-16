@@ -1,12 +1,13 @@
+from contextlib import suppress
 from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 import hashlib
 import shutil
 import string
-import subprocess
+import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import secrets
 import math
 import re
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple
 
 from rich.table import Table
 from rich.panel import Panel
@@ -46,7 +47,7 @@ def check_pwned(password: str, timeout: float = 5.0) -> Optional[int]:
                 except ValueError:
                     return None
         return 0
-    except Exception:
+    except requests.RequestException:  # offline or HIBP unavailable: no verdict
         return None
 
 
@@ -63,12 +64,11 @@ def copy_to_clipboard(text: str) -> bool:
     for cmd in candidates:
         if not shutil.which(cmd[0]):
             continue
-        try:
-            p = subprocess.run(cmd, input=text.encode("utf-8"), check=True, timeout=3)
+        # A clipboard tool that fails or hangs: try the next one.
+        with suppress(subprocess.SubprocessError, OSError):
+            p = subprocess.run(cmd, input=text.encode("utf-8"), check=True, timeout=3)  # nosec B603 - fixed command, text via stdin
             if p.returncode == 0:
                 return True
-        except Exception:
-            continue
     return False
 
 # ─── Word list for memorable passphrases ───
@@ -245,6 +245,46 @@ def calculate_entropy(password: str) -> float:
     return len(password) * math.log2(charset_size)
 
 
+# Strength scoring tables. Length: (below this many characters, points, advice);
+# from the last limit on, a password gets _LENGTH_MAX_POINTS.
+_LENGTH_TIERS = (
+    (6, 5, "Too short — use at least 8 characters"),
+    (8, 12, "Short — consider using 12+ characters"),
+    (12, 22, None),
+    (16, 30, None),
+)
+_LENGTH_MAX_POINTS = 35
+_CHAR_CLASSES = (("lowercase", r"[a-z]"), ("UPPERCASE", r"[A-Z]"), ("numbers", r"\d"), ("symbols", r"[^a-zA-Z0-9]"))
+# Entropy: (at least this many bits, points).
+_ENTROPY_TIERS = ((70, 25), (50, 18), (35, 10), (20, 5))
+# Level: (at least this score, label, text colour, bar colour).
+_LEVELS = (
+    (80, "Very Strong", "bold green", "green"),
+    (60, "Strong", "green", "green"),
+    (40, "Moderate", "yellow", "yellow"),
+    (20, "Weak", "red", "red"),
+    (0, "Very Weak", "bold red", "red"),
+)
+
+
+def _length_points(length: int) -> Tuple[int, Optional[str]]:
+    """Points for the length, and advice when it is too short."""
+    for limit, points, advice in _LENGTH_TIERS:
+        if length < limit:
+            return points, advice
+    return _LENGTH_MAX_POINTS, None
+
+
+def _entropy_points(entropy: float) -> int:
+    """Points for the entropy, by tier."""
+    return next((points for threshold, points in _ENTROPY_TIERS if entropy >= threshold), 0)
+
+
+def _strength_level(score: int) -> Tuple[str, str, str]:
+    """Label, text colour and bar colour for a 0-100 score."""
+    return next((label, color, bar) for threshold, label, color, bar in _LEVELS if score >= threshold)
+
+
 def evaluate_strength(password: str) -> Dict[str, Any]:
     """Scores a password: entropy, level and feedback."""
     score = 0
@@ -253,38 +293,16 @@ def evaluate_strength(password: str) -> Dict[str, Any]:
     length = len(password)
 
     # ── Length (0-35 pts) ──
-    if length < 6:
-        score += 5
-        feedback.append("Too short — use at least 8 characters")
-    elif length < 8:
-        score += 12
-        feedback.append("Short — consider using 12+ characters")
-    elif length < 12:
-        score += 22
-    elif length < 16:
-        score += 30
-    else:
-        score += 35
+    points, advice = _length_points(length)
+    score += points
+    if advice:
+        feedback.append(advice)
     details["Length"] = f"{length} characters"
 
     # ── Character variety (0-40 pts) ──
-    has_lower = bool(re.search(r"[a-z]", password))
-    has_upper = bool(re.search(r"[A-Z]", password))
-    has_digit = bool(re.search(r"\d", password))
-    has_special = bool(re.search(r"[^a-zA-Z0-9]", password))
-
-    variety = sum([has_lower, has_upper, has_digit, has_special])
+    types_present = [name for name, pattern in _CHAR_CLASSES if re.search(pattern, password)]
+    variety = len(types_present)
     score += variety * 10
-
-    types_present = []
-    if has_lower:
-        types_present.append("lowercase")
-    if has_upper:
-        types_present.append("UPPERCASE")
-    if has_digit:
-        types_present.append("numbers")
-    if has_special:
-        types_present.append("symbols")
     details["Character Types"] = ", ".join(types_present) if types_present else "none"
 
     if variety < 3:
@@ -294,14 +312,7 @@ def evaluate_strength(password: str) -> Dict[str, Any]:
     entropy = calculate_entropy(password)
     details["Entropy"] = f"{entropy:.1f} bits"
 
-    if entropy >= 70:
-        score += 25
-    elif entropy >= 50:
-        score += 18
-    elif entropy >= 35:
-        score += 10
-    elif entropy >= 20:
-        score += 5
+    score += _entropy_points(entropy)
 
     # ── Penalties ──
 
@@ -334,17 +345,7 @@ def evaluate_strength(password: str) -> Dict[str, Any]:
 
     score = max(0, min(100, score))
 
-    # ── Level mapping ──
-    if score >= 80:
-        level, color, bar_color = "Very Strong", "bold green", "green"
-    elif score >= 60:
-        level, color, bar_color = "Strong", "green", "green"
-    elif score >= 40:
-        level, color, bar_color = "Moderate", "yellow", "yellow"
-    elif score >= 20:
-        level, color, bar_color = "Weak", "red", "red"
-    else:
-        level, color, bar_color = "Very Weak", "bold red", "red"
+    level, color, bar_color = _strength_level(score)
 
     if not feedback:
         feedback.append("Good password")

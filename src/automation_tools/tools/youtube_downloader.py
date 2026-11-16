@@ -1,7 +1,7 @@
 import os
 from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code
-import subprocess
+import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import sys
 from typing import Optional
 from urllib.parse import urlparse

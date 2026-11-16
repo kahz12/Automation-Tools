@@ -57,7 +57,7 @@ def _submit(screen, prepare):
 def _fill_rename(old, new):
     def prepare(screen):
         screen.query_one("#rb-replace", RadioButton).value = True
-        screen.query_one("#dir", Input).value = "/tmp"
+        screen.query_one("#dir", Input).value = "/fake"
         screen.query_one("#old-text", Input).value = old
         screen.query_one("#new-text", Input).value = new
     return prepare
@@ -77,7 +77,7 @@ def test_rename_text_to_find_is_still_required():
 def test_a_pdf_password_is_used_exactly_as_typed():
     def prepare(screen):
         screen.query_one("#rb-encrypt", RadioButton).value = True
-        screen.query_one("#encrypt-input", Input).value = "/tmp/a.pdf"
+        screen.query_one("#encrypt-input", Input).value = "/fake/a.pdf"
         screen.query_one("#encrypt-pwd", Input).value = " my pass "
 
     assert _submit(PdfToolkitScreen(), prepare)["password"] == " my pass "
@@ -94,7 +94,7 @@ def test_a_password_to_evaluate_is_used_exactly_as_typed():
 def test_a_hidden_shred_switch_cannot_delete_the_originals():
     """Shredding implies deleting, and the switch keeps its value while hidden."""
     def prepare(screen):
-        screen.query_one("#path", Input).value = "/tmp/x"
+        screen.query_one("#path", Input).value = "/fake/x"
         screen.query_one("#password", Input).value = "Sup3r-Secret-Pass!"
         screen.query_one("#password2", Input).value = "Sup3r-Secret-Pass!"
         screen.query_one("#shred", Switch).value = True
@@ -106,7 +106,7 @@ def test_a_hidden_shred_switch_cannot_delete_the_originals():
 
 def test_shredding_survives_when_deleting_is_on():
     def prepare(screen):
-        screen.query_one("#path", Input).value = "/tmp/x"
+        screen.query_one("#path", Input).value = "/fake/x"
         screen.query_one("#password", Input).value = "Sup3r-Secret-Pass!"
         screen.query_one("#password2", Input).value = "Sup3r-Secret-Pass!"
         screen.query_one("#remove", Switch).value = True
@@ -135,11 +135,11 @@ def test_form_errors_are_shown_as_written():
         app = _Harness(screen)
         async with app.run_test() as pilot:
             await pilot.pause()
-            screen._err("Not found: /tmp/[/x] [copy]")
+            screen._err("Not found: /fake/[/x] [copy]")
             await pilot.pause()
             return str(screen.query_one("#error-msg", Static).render())
 
-    assert "/tmp/[/x] [copy]" in asyncio.run(go())
+    assert "/fake/[/x] [copy]" in asyncio.run(go())
 
 
 def _config_report(read_output, tmp_path, monkeypatch):

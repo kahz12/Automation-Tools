@@ -60,6 +60,7 @@ class AnthropicProvider:
     def _message(self, blocks: List[Dict[str, Any]], model: str,
                  system: Optional[str] = None) -> Optional[str]:
         def call():
+            """Sends the message request and returns the reply text."""
             kwargs: Dict[str, Any] = {
                 "model": model,
                 # Mandatory on this API, unlike OpenAI's.
@@ -79,6 +80,7 @@ class AnthropicProvider:
     # ── capabilities ────────────────────────────────────────────────────────
     def generate_text(self, prompt: str, *, system: Optional[str] = None,
                       model: Optional[str] = None) -> Optional[str]:
+        """Answers a text prompt, with an optional system message."""
         return self._message(
             [{"type": "text", "text": prompt}],
             self._model(Capability.TEXT, model),
@@ -87,6 +89,7 @@ class AnthropicProvider:
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,
                         *, model: Optional[str] = None) -> Optional[str]:
+        """Answers a prompt about an image, sent inline as base64."""
         encoded = base64.b64encode(image_bytes).decode("ascii")
         return self._message(
             [

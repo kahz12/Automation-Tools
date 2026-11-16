@@ -24,6 +24,9 @@ from textual.widgets import (
 from automation_tools.ai.base import Capability
 from automation_tools.core import cancel
 from automation_tools.core.cli import exit_code
+from contextlib import suppress
+from textual.app import ScreenError
+from textual.css.query import QueryError
 
 
 # ── Shared CSS ─────────────────────────────────────────────────────────────
@@ -296,6 +299,7 @@ class _ConsoleSink:
         self._pending = ""
 
     def write(self, data: str) -> int:
+        """Buffers the text and sends every complete line to the log."""
         if not data:
             return 0
         self._pending += data
@@ -305,27 +309,27 @@ class _ConsoleSink:
         return len(data)
 
     def flush(self) -> None:
+        """Sends whatever is left in the buffer as a last line."""
         if self._pending:
             self._emit(self._pending)
             self._pending = ""
 
     def isatty(self) -> bool:
+        """Reports a terminal so Rich keeps colours and styles."""
         return True
 
     def _emit(self, line: str) -> None:
         if self._on_line is not None:
-            try:
+            # The activity indicator is cosmetic: a screen being torn down must not stop the log.
+            with suppress(QueryError, RuntimeError):
                 self._on_line()
-            except Exception:
-                pass
-        try:
+        # call_from_thread raises RuntimeError once the app has stopped.
+        with suppress(RuntimeError):
             text = Text.from_ansi(line) if line else Text("")
             if threading.current_thread() is threading.main_thread():
                 self._rich_log.write(text)
             else:
                 self._app.call_from_thread(self._rich_log.write, text)
-        except Exception:
-            pass
 
 
 # ── Confirm modal ──────────────────────────────────────────────────────────
@@ -344,6 +348,7 @@ class ConfirmModal(ModalScreen[bool]):
         self._default = default
 
     def compose(self) -> ComposeResult:
+        """Question with Yes and No buttons."""
         with Vertical(id="confirm-dialog"):
             # A Text, not markup: the message can carry a file name.
             yield Static(Text.assemble(("?", "bold #22d3ee"), f"  {self._message}"),
@@ -353,11 +358,10 @@ class ConfirmModal(ModalScreen[bool]):
                 yield Button("✗  No", id="no-btn")
 
     def on_mount(self) -> None:
+        """Focuses the button for the default answer."""
         target = "#yes-btn" if self._default else "#no-btn"
-        try:
+        with suppress(QueryError):
             self.query_one(target, Button).focus()
-        except Exception:
-            pass
 
     @on(Button.Pressed, "#yes-btn")
     def _yes(self) -> None:
@@ -368,9 +372,11 @@ class ConfirmModal(ModalScreen[bool]):
         self.dismiss(False)
 
     def action_approve(self) -> None:
+        """Closes the dialog answering yes."""
         self.dismiss(True)
 
     def action_deny(self) -> None:
+        """Closes the dialog answering no."""
         self.dismiss(False)
 
 
@@ -427,10 +433,9 @@ class ExecutionScreen(Screen):
         # declares them.  This preserves every existing tool signature and
         # avoids sending internal arguments to wrappers accepting **kwargs.
         self._fn_params: Any = {}
-        try:
+        # Builtins and C callables have no inspectable signature.
+        with suppress(TypeError, ValueError):
             self._fn_params = inspect.signature(fn).parameters
-        except (TypeError, ValueError):
-            pass
         self._confirm_event: Optional[threading.Event] = None
         self._confirm_modal: Optional[ConfirmModal] = None
 
@@ -440,6 +445,7 @@ class ExecutionScreen(Screen):
         return self._cancel_event
 
     def compose(self) -> ComposeResult:
+        """Title, live log, progress bar, status line and buttons."""
         yield Header()
         yield Static(f"[bold #22d3ee]▶  {self._title}[/]", id="exec-title")
         yield RichLog(
@@ -459,6 +465,7 @@ class ExecutionScreen(Screen):
         # ``to_thread``; the underlying thread could keep writing files after
         # the screen had already reported completion.  Stopping the tool is
         # what `core.cancel` is for.
+        """Starts the tool in a worker as soon as the screen appears."""
         self._worker = self.run_worker(self._execute(), exclusive=True)
 
     async def _execute(self) -> None:
@@ -489,10 +496,8 @@ class ExecutionScreen(Screen):
             # We're back on the event-loop thread here (asyncio.to_thread
             # has returned), so call _mark_done directly rather than via
             # call_from_thread (which would raise RuntimeError).
-            try:
+            with suppress(QueryError, RuntimeError):
                 self._mark_done()
-            except Exception:
-                pass
 
     def _run_sync(self) -> None:
         from automation_tools.core.logger import console, print_error
@@ -514,6 +519,7 @@ class ExecutionScreen(Screen):
             console.print("\n[dim #f59e0b]Stopped at a safe point.[/]")
         except KeyboardInterrupt:
             console.print("\n[dim #64748b]Interrupted.[/]")
+        # Boundary: whatever a tool raises is shown in the log instead of killing the app.
         except Exception as exc:
             import traceback
             self._failed = True
@@ -550,7 +556,8 @@ class ExecutionScreen(Screen):
         message: Optional[str] = None,
     ) -> None:
         def _update() -> None:
-            try:
+            # The bar is gone once the screen has been dismissed.
+            with suppress(QueryError):
                 bar = self.query_one("#exec-progress", ProgressBar)
                 if total is not None:
                     bar.update(total=max(0.0, total))
@@ -562,8 +569,6 @@ class ExecutionScreen(Screen):
                     bar.update(advance=1)
                 if message:
                     self._set_status(Text(f"●  {message}", style="bold #a78bfa"))
-            except Exception:
-                pass
 
         # ``update_progress`` is normally called by the ``to_thread`` worker,
         # but tests and a few integrations call it on the UI thread directly.
@@ -574,16 +579,14 @@ class ExecutionScreen(Screen):
             return
         try:
             self.app.call_from_thread(_update)
-        except Exception:
+        except RuntimeError:
             # Useful for unit tests calling the hook before the app loop has
             # started, and harmless if the screen has already been unmounted.
             _update()
 
     def _set_status(self, message: Any) -> None:
-        try:
+        with suppress(QueryError):
             self.query_one("#exec-status", Static).update(message)
-        except Exception:
-            pass
 
     def _request_cancel(self) -> None:
         if self._done or self._cancel_requested:
@@ -594,26 +597,25 @@ class ExecutionScreen(Screen):
             "[bold #f59e0b]⚠  Cancellation requested…[/] "
             "[dim #94a3b8]stopping at the next safe point.[/]"
         )
-        try:
+        with suppress(QueryError):
             self.query_one("#exec-cancel-btn", Button).disabled = True
-        except Exception:
-            pass
         self._close_confirm()
 
     def _close_confirm(self) -> None:
         """Dismisses an open confirmation so its worker can unwind."""
         modal = self._confirm_modal
         if modal is not None:
-            try:
+            # Already dismissed.
+            with suppress(ScreenError):
                 modal.dismiss(False)
-            except Exception:
-                pass
 
     def action_cancel(self) -> None:
+        """Asks the running tool to stop at its next safe point."""
         self._request_cancel()
 
     def _mark_done(self) -> None:
-        try:
+        # The screen may already have been dismissed.
+        with suppress(QueryError):
             if self._stopped:
                 status = (
                     "[bold #f59e0b]■  Canceled safely.[/]  "
@@ -639,10 +641,9 @@ class ExecutionScreen(Screen):
             btn.disabled = False
             self.query_one("#exec-cancel-btn", Button).disabled = True
             btn.focus()
-        except Exception:
-            pass
 
     def action_go_back(self) -> None:
+        """Returns to the form once the tool has finished; while it runs, asks it to stop."""
         if self._done:
             self.app.pop_screen()
         else:
@@ -663,6 +664,7 @@ class ExecutionScreen(Screen):
         # only picks the button the modal opens on, so a yes would go ahead with
         # what was being asked; and even a no is not enough, because "keep the
         # originals?" being declined does not stop the vault from encrypting.
+        """Shows a yes/no dialog from the tool's worker thread and waits for the answer."""
         self._raise_if_cancelled()
         event = threading.Event()
         result = [False]
@@ -679,15 +681,13 @@ class ExecutionScreen(Screen):
 
         try:
             self.app.call_from_thread(_show)
-        except Exception:
+        except RuntimeError:  # the app has stopped
             return False
         while not event.wait(0.1):
             if self._cancel_event.is_set():
                 # Left up, the modal would keep the keyboard after the tool ended.
-                try:
+                with suppress(RuntimeError):
                     self.app.call_from_thread(self._close_confirm)
-                except Exception:
-                    pass
                 break
         self._raise_if_cancelled()
         return result[0]
@@ -737,6 +737,7 @@ class ToolScreen(Screen):
         yield from ()
 
     def action_go_back(self) -> None:
+        """Returns to the tool list."""
         self.app.pop_screen()
 
     @on(Button.Pressed, "#back-btn")
@@ -748,24 +749,21 @@ class ToolScreen(Screen):
         await self.action_do_run()
 
     async def action_do_run(self) -> None:
+        """Validates the form and runs the tool. Every screen overrides it."""
         pass  # Override in subclass
 
     def _err(self, msg: str) -> None:
-        try:
+        with suppress(QueryError):
             slot = self.query_one("#error-msg", Static)
             slot.update(Text(f"✗  {msg}", style="bold #ef4444"))
             # The slot sits at the bottom of a scrolling body, so on a long
             # form in a short terminal it lands below the fold and pressing RUN
             # looks like nothing happened. Bring it into view.
             slot.scroll_visible()
-        except Exception:
-            pass
 
     def _clear_err(self) -> None:
-        try:
+        with suppress(QueryError):
             self.query_one("#error-msg", Static).update("")
-        except Exception:
-            pass
 
     async def _run_tool(self, fn: Callable, **kwargs) -> None:
         """Push an ExecutionScreen that runs `fn(**kwargs)` inside Textual."""
@@ -809,6 +807,7 @@ class ProviderFieldMixin:
     PROVIDER_CAPABILITY: Optional[Capability] = None  # set by each screen
 
     def compose_provider_fields(self) -> ComposeResult:
+        """Provider selector and API key field for the screen's capability."""
         from automation_tools.ai.base import UnknownProviderError
         from automation_tools.ai.registry import PROVIDERS, providers_with, resolve_name
 
@@ -855,6 +854,7 @@ class ProviderFieldMixin:
     # silently dropped. The convention is resolved by walking the MRO, so it
     # survives the mixin. Hence the manual id check `@on` would have done.
     def on_select_changed(self, e: Select.Changed) -> None:
+        """Updates the API key field when another provider is chosen."""
         if e.select.id == "provider":
             self.refresh_provider_key_field(str(e.value))
 

@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import os
 
@@ -76,7 +77,7 @@ def test_state_path_moves_a_checkout_file_once(monkeypatch, tmp_path, data_dir):
     moved = config.state_path("history.json")
     assert moved.startswith(str(data_dir))
     # The data came with it, and the old copy is gone rather than duplicated.
-    assert open(moved, encoding="utf-8").read() == "mis datos"
+    assert Path(moved).read_text(encoding="utf-8") == "mis datos"
     assert not (root / "history.json").exists()
     # Second call is a no-op.
     assert config.state_path("history.json") == moved
@@ -92,7 +93,7 @@ def test_state_path_never_overwrites_what_is_already_there(monkeypatch, tmp_path
 
     monkeypatch.setattr(config, "get_project_root", lambda: str(root))
 
-    assert open(config.state_path("history.json"), encoding="utf-8").read() == "actual"
+    assert Path(config.state_path("history.json")).read_text(encoding="utf-8") == "actual"
 
 
 def test_an_installed_copy_never_migrates_anything(monkeypatch, tmp_path, data_dir):

@@ -7,7 +7,7 @@ part: the bugs live in what a run leaves behind when it stops halfway.
 import os
 import pathlib
 import re
-import subprocess
+import subprocess  # nosec B404 - tests drive real processes with fixed commands
 import sys
 import threading
 import time

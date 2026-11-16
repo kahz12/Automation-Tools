@@ -88,7 +88,7 @@ def _printed(text):
 @pytest.mark.parametrize("text", [
     "dups/a [copy].txt",             # used to print as "dups/a .txt"
     "[www.site.com] movie.mkv",
-    "/tmp/[/x].jpg",                 # used to raise MarkupError
+    "/fake/[/x].jpg",                 # used to raise MarkupError
     "[@click(].txt",
     "[/]",                           # a real tag, but with nothing to close
     "[/bold]",
@@ -98,8 +98,8 @@ def test_outside_text_is_printed_as_written(text):
 
 
 def test_the_print_helpers_survive_a_hostile_path(capsys):
-    logger.print_error("The file '/tmp/[/x].jpg' does not exist.")
-    assert "/tmp/[/x].jpg" in capsys.readouterr().out
+    logger.print_error("The file '/fake/[/x].jpg' does not exist.")
+    assert "/fake/[/x].jpg" in capsys.readouterr().out
 
 
 def test_real_markup_still_works():

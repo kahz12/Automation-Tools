@@ -293,7 +293,7 @@ def test_running_a_tool_forwards_the_chosen_provider(name, monkeypatch):
         async with app.run_test() as pilot:
             await pilot.pause()
             screen = app.screen
-            screen.query_one(_REQUIRED_INPUT[name], Input).value = "/tmp/some-input"
+            screen.query_one(_REQUIRED_INPUT[name], Input).value = "/fake/some-input"
             # Pick the provider first and let the relabel land: switching
             # deliberately clears the key field, so typing has to come after.
             screen.query_one("#provider", Select).value = chosen

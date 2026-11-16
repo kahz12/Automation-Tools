@@ -11,11 +11,12 @@ The pure-logic tests run everywhere. The ones that need ffmpeg build their own
 FLACs and skip where the binary is absent, so the CI matrix stays green on
 runners that do not ship it.
 """
+from pathlib import Path
 import hashlib
 import os
 import shutil
 import struct
-import subprocess
+import subprocess  # nosec B404 - tests drive real processes with fixed commands
 
 import pytest
 
@@ -342,7 +343,9 @@ def test_without_ffmpeg_the_header_is_read_but_nothing_is_claimed(tmp_path):
 
 # ── End to end, against audio ffmpeg builds for us ───────────────────────────
 def _encode(*args):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
+    ffmpeg = shutil.which("ffmpeg")
+    assert ffmpeg, "only called from tests marked needs_ffmpeg"
+    subprocess.run([ffmpeg, "-v", "error", "-y", *args], check=True)  # nosec B603 - fixed test command
 
 
 @pytest.fixture(scope="module")
@@ -362,7 +365,7 @@ def library(tmp_path_factory):
 
     # Corruption: flip a byte in the middle of the audio, leaving the header
     # (and so the stored checksum) intact.
-    data = bytearray(open(real, "rb").read())
+    data = bytearray(Path(real).read_bytes())
     data[len(data) // 2] ^= 0xFF
     (d / "corrupt.flac").write_bytes(bytes(data))
 
@@ -394,8 +397,8 @@ def test_the_stored_checksum_matches_what_the_file_decodes_to(library):
 
     assert matches is True
     # And it really is the MD5 of the decoded samples, not of the file.
-    decoded = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-"],
+    decoded = subprocess.run(  # nosec B603 - fixed test command
+        [shutil.which("ffmpeg") or "ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-"],
         check=True, capture_output=True,
     ).stdout
     assert hashlib.md5(decoded, usedforsecurity=False).hexdigest() == stream.md5

@@ -35,7 +35,7 @@ def _throttle(url: str) -> None:
     last = _LAST_REQUEST.get(host, 0.0)
     wait = MIN_INTERVAL_PER_HOST - (now - last)
     if wait > 0:
-        cancel.sleep(wait + random.uniform(0.1, 0.5))
+        cancel.sleep(wait + random.uniform(0.1, 0.5))  # nosec B311 - retry jitter, not security
     _LAST_REQUEST[host] = time.monotonic()
 
 # ─── User-Agents for rotation ───
@@ -174,7 +174,7 @@ def send_telegram(token: str, chat_id: str, message: str) -> None:
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         requests.post(url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"}, timeout=10)
         logger.info(f"Telegram sent: {message[:60]}...")
-    except Exception as e:
+    except requests.RequestException as e:
         logger.error(f"Telegram error: {e}")
 
 
@@ -217,7 +217,7 @@ def get_headers() -> Dict[str, str]:
     """Returns HTTP headers with a random User-Agent to help avoid anti-scraping blocks.
     """
     return {
-        "User-Agent": random.choice(USER_AGENTS),
+        "User-Agent": random.choice(USER_AGENTS),  # nosec B311 - User-Agent rotation, not security
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Language": "es-CO,es;q=0.9,en-US;q=0.8,en;q=0.7",
         "Accept-Encoding": "gzip, deflate, br",
@@ -238,7 +238,7 @@ def check_mercadolibre_api(item_id: str, access_token: str) -> Optional[float]:
             data = r.json()
             price = data.get("price") or data.get("sale_price", {}).get("amount")
             return float(price) if price else None
-    except Exception as e:
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as e:  # network or unexpected payload
         logger.warning(f"ML API failed for {item_id}: {e}")
     return None
 
@@ -256,7 +256,7 @@ def extract_ml_item_id(url: str) -> Optional[str]:
     return match.group(1).replace("-", "") if match else None
 
 
-def check_mercadolibre(url: str, soup: BeautifulSoup, settings: Dict[str, Any], access_token: str = "") -> Optional[float]:
+def check_mercadolibre(url: str, soup: BeautifulSoup, settings: Dict[str, Any], access_token: str = "") -> Optional[float]:  # nosec B107 - empty means no token
     """Scrapes or API-queries MercadoLibre for a product price.
     """
     item_id = extract_ml_item_id(url)
@@ -431,6 +431,7 @@ def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
     except requests.Timeout:
         console.print(f"     [red]⏱️  Timeout accessing {nombre}[/red]")
         logger.error(f"{nombre}: timeout")
+    # Boundary: one product's site failing in any way must not stop the rest of the run.
     except Exception as e:
         console.print(f"     [red]❌ Error:[/red] {e}")
         logger.error(f"{nombre}: {e}")

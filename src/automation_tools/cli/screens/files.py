@@ -17,6 +17,7 @@ class RenamerScreen(ToolScreen):
     TOOL_DESC = "Rename batches of files using patterns, dates, or text replacement"
 
     def compose_fields(self) -> ComposeResult:
+        """Directory, mode, extension filter and the options for each rename mode."""
         yield Label("Directory:", classes="field-label")
         yield Input(placeholder="/path/to/folder", id="dir")
         yield Label("Mode:", classes="field-label")
@@ -48,6 +49,7 @@ class RenamerScreen(ToolScreen):
             yield Switch(id="preview", value=True)
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-fecha").display = False
         self.query_one("#sec-replace").display = False
         self.query_one("#sec-preview").display = False
@@ -64,6 +66,7 @@ class RenamerScreen(ToolScreen):
         self.query_one("#sec-preview").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the form and previews or applies the renames."""
         from automation_tools.tools import renamer
         directory = self._ival(self.query_one("#dir", Input))
         if not directory:
@@ -101,6 +104,7 @@ class OrganizerScreen(ToolScreen):
     TOOL_DESC = "Move files in Downloads into subfolders by type"
 
     def compose_fields(self) -> ComposeResult:
+        """Organize or undo, and what to do when the destination already exists."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("📦  Organize now", id="rb-run", value=True)
@@ -120,6 +124,7 @@ class OrganizerScreen(ToolScreen):
         )
 
     async def action_do_run(self) -> None:
+        """Organizes the Downloads folder, or undoes the last organization."""
         from automation_tools.tools import organizer
         action = self._rval(self.query_one("#action", RadioSet)) or "rb-run"
         if action == "rb-undo":
@@ -149,6 +154,7 @@ class DuplicatesScreen(ToolScreen):
     TOOL_DESC = "Find identical files by content (MD5 hash)"
 
     def compose_fields(self) -> ComposeResult:
+        """Directory, exclusions, CSV report and auto-delete options."""
         yield Label("Directory to scan:", classes="field-label")
         yield Input(placeholder="/path/to/folder", id="dir")
         yield Label("Exclude patterns (comma-separated, optional):", classes="field-label")
@@ -162,6 +168,7 @@ class DuplicatesScreen(ToolScreen):
         yield Switch(id="delete", value=False)
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-export").display = False
 
     @on(Switch.Changed, "#export")
@@ -169,6 +176,7 @@ class DuplicatesScreen(ToolScreen):
         self.query_one("#sec-export").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the form and looks for files with identical content."""
         from automation_tools.tools import duplicate_finder
         directory = self._ival(self.query_one("#dir", Input))
         if not directory:
@@ -191,6 +199,7 @@ class SimilarImagesScreen(ToolScreen):
     TOOL_DESC = "Find photos that look the same even when the files differ"
 
     def compose_fields(self) -> ComposeResult:
+        """Directory, similarity threshold, recursion, exclusions, report and delete options."""
         yield Label("Directory to scan:", classes="field-label")
         yield Input(placeholder="/storage/emulated/0/DCIM", id="dir")
         yield Label("Similarity threshold (0 = strictest, 10 = loose):", classes="field-label")
@@ -209,6 +218,7 @@ class SimilarImagesScreen(ToolScreen):
         yield Switch(id="apply", value=False)
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-export").display = False
 
     @on(Switch.Changed, "#export")
@@ -216,6 +226,7 @@ class SimilarImagesScreen(ToolScreen):
         self.query_one("#sec-export").display = e.value
 
     async def action_do_run(self) -> None:
+        """Validates the form and groups photos that look the same."""
         from automation_tools.tools import similar_images
         directory = self._ival(self.query_one("#dir", Input))
         if not directory:
@@ -247,6 +258,7 @@ class CleanerScreen(ToolScreen):
     TOOL_DESC = "Detect cache, large, and old files (dry-run by default)"
 
     def compose_fields(self) -> ComposeResult:
+        """Directory, what to look for, thresholds, deletion and report options."""
         yield Label("Directory to analyze:", classes="field-label")
         yield Input(placeholder="/path/to/folder", id="dir")
         yield Static("[dim #4b5563]── What to detect ───────────────────[/]", classes="section-sep")
@@ -291,10 +303,12 @@ class CleanerScreen(ToolScreen):
         self.query_one("#sec-export").display = e.value
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         self.query_one("#sec-delete-all").display = False
         self.query_one("#sec-export").display = False
 
     async def action_do_run(self) -> None:
+        """Validates the form and scans for junk, large or old files."""
         from automation_tools.tools import space_cleaner
         directory = self._ival(self.query_one("#dir", Input))
         if not directory:
@@ -334,6 +348,7 @@ class ArchiverScreen(ToolScreen):
     TOOL_DESC = "Bundle files into a zip/tar backup, list it, or extract it"
 
     def compose_fields(self) -> ComposeResult:
+        """Action and its inputs: create, list or extract an archive."""
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("📦  Create a backup archive", id="rb-create", value=True)
@@ -377,6 +392,7 @@ class ArchiverScreen(ToolScreen):
     _SECTIONS = ("create", "list", "extract")
 
     def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
         for name in self._SECTIONS:
             if name != "create":
                 self.query_one(f"#sec-{name}").display = False
@@ -393,6 +409,7 @@ class ArchiverScreen(ToolScreen):
         return [item.strip() for item in value.split(",") if item.strip()]
 
     async def action_do_run(self) -> None:
+        """Validates the form and creates, lists or extracts the archive."""
         from automation_tools.tools import archiver
         action = (self._rval(self.query_one("#action", RadioSet)) or "rb-create").replace("rb-", "")
 
@@ -442,6 +459,7 @@ class LogAnalyzerScreen(ToolScreen):
     TOOL_DESC = "Scan log files for errors, exceptions or specific patterns"
 
     def compose_fields(self) -> ComposeResult:
+        """Path, keywords or regex, search mode, case sensitivity and report."""
         yield Label("File or Directory path:", classes="field-label")
         yield Input(placeholder="/var/log/ OR /path/to/app.log", id="path")
         yield Label("Keywords (comma separated) or Regex pattern:", classes="field-label")
@@ -459,6 +477,7 @@ class LogAnalyzerScreen(ToolScreen):
         yield Input(placeholder="report.txt", id="out-path")
 
     async def action_do_run(self) -> None:
+        """Validates the form and scans the logs for the given patterns."""
         from automation_tools.tools import log_analyzer
         path = self._ival(self.query_one("#path", Input))
         if not path:

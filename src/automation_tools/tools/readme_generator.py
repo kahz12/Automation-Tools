@@ -1,3 +1,4 @@
+from contextlib import suppress
 import os
 from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code
@@ -102,7 +103,8 @@ def get_project_tree(directory: str, ignore_dirs: Optional[List[str]] = None) ->
         ignore_dirs = ['.git', '__pycache__', 'venv', 'env', 'node_modules', '.idea', '.vscode', '.venv']
     ignore_set = set(ignore_dirs)
 
-    tree_str = f"{os.path.basename(os.path.abspath(directory))}/\n"
+    # Collected as parts and joined once: repeated += on a str copies it every time.
+    tree: List[str] = [f"{os.path.basename(os.path.abspath(directory))}/\n"]
 
     for root, dirs, files in os.walk(directory, followlinks=False):
         cancel.check()
@@ -116,12 +118,12 @@ def get_project_tree(directory: str, ignore_dirs: Optional[List[str]] = None) ->
         subindent = '│   ' * (level + 1)
 
         if level > 0:
-            tree_str += f"{indent}├── {os.path.basename(root)}/\n"
+            tree.append(f"{indent}├── {os.path.basename(root)}/\n")
 
         for f in files:
-            tree_str += f"{subindent}├── {f}\n"
+            tree.append(f"{subindent}├── {f}\n")
 
-    return tree_str
+    return "".join(tree)
 
 
 def read_key_files(directory: str, max_files: int = 10) -> str:
@@ -130,7 +132,7 @@ def read_key_files(directory: str, max_files: int = 10) -> str:
     important_files = ['requirements.txt', 'package.json', 'Dockerfile', 'main.py', 'app.py', 'index.js', 'cargo.toml', 'go.mod']
     ignored_dirs = {'.git', 'venv', 'env', 'node_modules', '__pycache__', '.venv', '.idea', '.vscode'}
 
-    content = ""
+    content: List[str] = []
     files_read = 0
 
     for root, dirs, files in os.walk(directory, followlinks=False):
@@ -154,19 +156,18 @@ def read_key_files(directory: str, max_files: int = 10) -> str:
                 if files_read >= max_files:
                     break
 
-                try:
+                # Unreadable or not text: leave it out of the sample.
+                with suppress(OSError, ValueError):
                     with open(filepath, 'r', encoding='utf-8') as file:
                         # Read up to 10KB per file
                         file_content = file.read(10240)
-                        content += f"\n--- Content of {f} ---\n{file_content}\n"
+                        content.append(f"\n--- Content of {f} ---\n{file_content}\n")
                         files_read += 1
-                except Exception:
-                    pass
 
         if files_read >= max_files:
             break
 
-    return content
+    return "".join(content)
 
 
 def generate_toc(markdown: str) -> str:
@@ -180,7 +181,7 @@ def generate_toc(markdown: str) -> str:
         level = len(m.group(1))
         title = m.group(2).strip()
         # Skip self-referencing TOC titles
-        if title.lower() in ("tabla de contenidos", "tabla de contenido", "contents", "toc"):
+        if title.lower() in {"tabla de contenidos", "tabla de contenido", "contents", "toc"}:
             continue
         slug = re.sub(r"[^\w\s-]", "", title).strip().lower().replace(" ", "-")
         indent = "  " * (level - 2)
@@ -285,7 +286,7 @@ Final instructions:
             with open(out_path, "w", encoding="utf-8") as f:
                 f.write(readme_content)
             print_success(f"README generated and saved at: {out_path}")
-        except Exception as e:
+        except OSError as e:
             print_error(f"Error saving file: {e}")
             return False
         return True

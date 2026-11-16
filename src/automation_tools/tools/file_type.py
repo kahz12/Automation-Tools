@@ -1,3 +1,4 @@
+from contextlib import suppress
 from automation_tools.core.cli import ArgumentParser
 import os
 import zipfile
@@ -150,7 +151,7 @@ UNNAMED = "unnamed"
 UNKNOWN = "unknown"
 
 
-@dataclass
+@dataclass(slots=True)
 class Verdict:
     """What one file turned out to be."""
     path: str
@@ -169,22 +170,29 @@ class Verdict:
 
 
 # ── Detection ────────────────────────────────────────────────────────────────
+def _kind_from_archive(archive: zipfile.ZipFile) -> str:
+    """docx/xlsx/odt/apk and friends by their telltale members, else plain "zip"."""
+    names = set(archive.namelist())
+    for member, kind in _ZIP_MEMBERS:
+        if member in names:
+            return kind
+    if "mimetype" in names:
+        mimetype = archive.read("mimetype")[:64]
+        for prefix, kind in _ODF_MIMETYPES:
+            if mimetype.startswith(prefix):
+                return kind
+    return "zip"
+
+
+_UNREADABLE_ZIP = (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError, ValueError, KeyError)
+
+
 def _zip_kind(path: str) -> str:
     """Looks inside a zip to tell docx/xlsx/odt/apk apart from a plain archive."""
-    try:
+    # Truncated or encrypted: the PK header is still all we can honestly say.
+    with suppress(*_UNREADABLE_ZIP):
         with zipfile.ZipFile(path) as archive:
-            names = set(archive.namelist())
-            for member, kind in _ZIP_MEMBERS:
-                if member in names:
-                    return kind
-            if "mimetype" in names:
-                mimetype = archive.read("mimetype")[:64]
-                for prefix, kind in _ODF_MIMETYPES:
-                    if mimetype.startswith(prefix):
-                        return kind
-    except Exception:
-        # Truncated or encrypted: the PK header is still all we can honestly say.
-        pass
+            return _kind_from_archive(archive)
     return "zip"
 
 

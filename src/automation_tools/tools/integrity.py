@@ -39,7 +39,7 @@ _DIGEST_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256", 128: "sha512"}
 _DEFAULT_MANIFEST_NAMES = list(ALGORITHMS.values()) + ["SHA256SUMS", "MD5SUMS"]
 
 
-@dataclass
+@dataclass(slots=True)
 class VerifyResult:
     """Outcome of checking a directory against a manifest."""
     ok: List[str] = field(default_factory=list)        # unchanged files
@@ -50,6 +50,7 @@ class VerifyResult:
 
     @property
     def intact(self) -> bool:
+        """True if nothing was modified, missing or unreadable."""
         return not (self.modified or self.missing or self.unreadable)
 
 
