@@ -1,4 +1,5 @@
 import os
+import re
 from automation_tools.core.cli import ArgumentParser
 from typing import List, Optional, Tuple
 
@@ -17,6 +18,11 @@ from automation_tools.core.logger import console, print_error, print_step, print
 
 # Skipped when scanning: vendored trees are full of other people's .env files.
 IGNORE_DIRS = {"node_modules", "venv", ".venv", "__pycache__", ".git", "env"}
+
+# `# KEY=value` / `#export KEY=value`: a commented-out assignment, keeping the
+# part up to and including the '='. Prose comments do not match: the first word
+# after the '#' has to be followed straight by '='.
+_COMMENTED_ASSIGNMENT = re.compile(r"^(\s*#\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=).*$")
 
 
 def _parse_env_file(filepath: str) -> List[Tuple[Optional[str], Optional[str], str]]:
@@ -57,7 +63,11 @@ def generate_example(env_path: str, out_path: Optional[str] = None) -> bool:
             out_lines.append(f"{key}=")
             keys_found += 1
         else:
-            out_lines.append(original)
+            # A commented-out assignment is usually an old or alternative
+            # value, which is exactly the secret a committed template must not
+            # carry. Keep the key as documentation, drop the value.
+            match = _COMMENTED_ASSIGNMENT.match(original)
+            out_lines.append(match.group(1) if match else original)
 
     if not out_path:
         out_path = env_path + ".example"

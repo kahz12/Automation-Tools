@@ -4,7 +4,7 @@ import re
 import datetime
 from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code
-from typing import Optional, List, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from automation_tools.core import prompt
 from automation_tools.core.logger import console, print_error, print_success, print_warning, print_step
@@ -195,6 +195,125 @@ def _auto_version_name(directory: str, desired: str, reserved: set) -> str:
         i += 1
 
 
+def _plan_renames(
+    directory: str,
+    desired: List[Tuple[str, str]],
+    leaving: Set[str],
+    auto_version: bool,
+) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """Turns (old, wanted) names into the renames to perform, plus notes to show.
+
+    A wanted name is taken when another file in the plan already claimed it,
+    or when it exists on disk and is not one of the `leaving` files.
+    """
+    plan: List[Tuple[str, str]] = []
+    notes: List[str] = []
+    reserved: Set[str] = set()
+    for filename, new_name in desired:
+        if new_name == filename:
+            continue
+        on_disk = (os.path.lexists(os.path.join(directory, new_name))
+                   and new_name not in leaving)
+        if on_disk or new_name in reserved:
+            if not auto_version:
+                notes.append(
+                    f"[bold red][!][/bold red] Conflict: '{new_name}' already exists. Skipping '{filename}'."
+                )
+                continue
+            versioned = _auto_version_name(directory, new_name, reserved)
+            notes.append(f"[yellow][!][/yellow] '{new_name}' already exists; versioned to '{versioned}'")
+            new_name = versioned
+        plan.append((filename, new_name))
+        reserved.add(new_name)
+    return plan, notes
+
+
+def _temporary_name(directory: str, name: str) -> str:
+    """A free hidden name to park `name` under while a cycle of renames resolves."""
+    index = 0
+    while True:
+        candidate = f".{name}.renaming{index or ''}"
+        if not os.path.lexists(os.path.join(directory, candidate)):
+            return candidate
+        index += 1
+
+
+def _apply_renames(directory: str, plan: List[Tuple[str, str]]) -> int:
+    """Performs the renames and returns how many succeeded.
+
+    The order never lands a file on a name another file has yet to leave:
+    os.rename replaces an existing file without a word on POSIX, so the plan
+    order (IMG_a -> trip_001 before trip_001 -> trip_003) would have destroyed
+    a file. A cycle (a -> b, b -> a) has no safe order and is opened by parking
+    one file under a temporary name. A file whose rename fails keeps its name,
+    so whatever was meant to take that name is skipped, never written over it.
+    """
+    def path(name: str) -> str:
+        return os.path.join(directory, name)
+
+    pending = list(plan)
+    parked: Dict[str, str] = {}  # temporary name -> original name
+    held: Set[str] = set()       # names a failed rename left occupied
+    applied = 0
+    try:
+        while pending:
+            for step in [s for s in pending if s[1] in held]:
+                pending.remove(step)
+                print_error(f"Skipped '{parked.get(step[0], step[0])}': '{step[1]}' is still in use.")
+            if not pending:
+                break
+            waiting = {src for src, _ in pending}
+            ready = [step for step in pending if step[1] not in waiting]
+            if not ready:
+                # Only cycles are left; parking one file opens its loop.
+                src, dst = pending[0]
+                tmp = _temporary_name(directory, src)
+                cancel.check()
+                try:
+                    os.rename(path(src), path(tmp))
+                except OSError as e:
+                    print_error(f"Error renaming '{parked.get(src, src)}': {e}")
+                    held.add(src)
+                    pending.pop(0)
+                    continue
+                parked[tmp] = parked.pop(src, src)
+                pending[0] = (tmp, dst)
+                continue
+            for src, dst in ready:
+                cancel.check()
+                pending.remove((src, dst))
+                original = parked.get(src, src)
+                if os.path.lexists(path(dst)):
+                    # Planned as free; something else created it since.
+                    print_error(f"Skipped '{original}': '{dst}' already exists.")
+                    held.add(src)
+                    continue
+                try:
+                    os.rename(path(src), path(dst))
+                except OSError as e:
+                    print_error(f"Error renaming '{original}': {e}")
+                    held.add(src)
+                    continue
+                parked.pop(src, None)
+                applied += 1
+    except cancel.Cancelled:
+        # Nothing printed per file here, and renames cannot be undone, so
+        # this is the only record of where it stopped.
+        print_warning(f"Stopped: {applied}/{len(plan)} files had already been renamed.")
+        raise
+    finally:
+        # Never leave a file under a temporary name.
+        for tmp, original in parked.items():
+            if not os.path.lexists(path(tmp)):
+                continue
+            if not os.path.lexists(path(original)):
+                with suppress(OSError):
+                    os.rename(path(tmp), path(original))
+            if os.path.lexists(path(tmp)):
+                print_warning(f"'{original}' could not be restored and is now '{tmp}'.")
+    return applied
+
+
 def run_massive_rename(
     directory: str,
     mode: str,
@@ -287,12 +406,16 @@ def run_massive_rename(
         console.print("[yellow]DRY-RUN MODE: No real changes will be made.[/yellow]\n")
 
     # Build the full plan (source → destination) to handle collisions before applying.
-    plan: List[Tuple[str, str]] = []
-    reserved: set = set()
+    # Every new name first, collisions after. A destination held by a file
+    # that is itself about to be renamed is free by the time it is needed;
+    # checking against the disk alone sent IMG_a.jpg to trip_001_1.jpg under
+    # --restart-sequence, because trip_001.jpg was still there on its way to
+    # trip_003.jpg.
+    desired: List[Tuple[str, str]] = []
     count = count_start
     for filename in files:
         cancel.check()
-        new_name = generate_new_name(
+        desired.append((filename, generate_new_name(
             filename=filename,
             directory=directory,
             mode=mode,
@@ -302,30 +425,20 @@ def run_massive_rename(
             keep_name=keep_name,
             old_text=old_text,
             new_text=new_text,
-        )
-
-        if new_name == filename:
-            count += 1
-            continue
-
-        # Collision handling
-        if os.path.exists(os.path.join(directory, new_name)) or new_name in reserved:
-            if auto_version:
-                versioned = _auto_version_name(directory, new_name, reserved)
-                console.print(
-                    f"[yellow][!][/yellow] '{new_name}' already exists; versioned to '{versioned}'"
-                )
-                new_name = versioned
-            else:
-                console.print(
-                    f"[bold red][!][/bold red] Conflict: '{new_name}' already exists. Skipping '{filename}'."
-                )
-                count += 1
-                continue
-
-        plan.append((filename, new_name))
-        reserved.add(new_name)
+        )))
         count += 1
+
+    leaving = {src for src, dst in desired if dst != src}
+    while True:
+        plan, notes = _plan_renames(directory, desired, leaving, auto_version)
+        # A file skipped over a conflict keeps its name after all, so that
+        # name is not free either. Plan again until nothing changes.
+        stayed = leaving - {src for src, _ in plan}
+        if not stayed:
+            break
+        leaving -= stayed
+    for note in notes:
+        console.print(note)
 
     if not plan:
         print_warning("No changes to apply.")
@@ -342,20 +455,7 @@ def run_massive_rename(
 
     # Apply renames
     if apply_changes:
-        applied = 0
-        try:
-            for src_name, dst_name in plan:
-                cancel.check()
-                try:
-                    os.rename(os.path.join(directory, src_name), os.path.join(directory, dst_name))
-                    applied += 1
-                except OSError as e:
-                    print_error(f"Error renaming '{src_name}': {e}")
-        except cancel.Cancelled:
-            # Nothing printed per file here, and renames cannot be undone, so
-            # this is the only record of where it stopped.
-            print_warning(f"Stopped: {applied}/{len(plan)} files had already been renamed.")
-            raise
+        applied = _apply_renames(directory, plan)
         print_success(f"Renaming complete. {applied}/{len(plan)} files processed.")
         return applied == len(plan)
     else:

@@ -3,8 +3,8 @@ from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code
 import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import sys
-from typing import Optional
-from urllib.parse import urlparse
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
 
 from rich.markup import escape
 
@@ -38,9 +38,44 @@ def normalize_youtube_url(url: str) -> Optional[str]:
     return raw
 
 
+def _query(url: str) -> Tuple[str, Dict[str, List[str]]]:
+    """(host, query parameters) of `url`, empty when it cannot be parsed."""
+    try:
+        parsed = urlparse(url)
+        return (parsed.hostname or "").lower(), parse_qs(parsed.query)
+    except ValueError:
+        return "", {}
+
+
+def _in_a_playlist(url: str) -> bool:
+    """True when the link carries a playlist id at all (list=...)."""
+    return "list" in _query(url)[1]
+
+
 def _is_playlist(url: str) -> bool:
-    """Detects if a given URL points to a YouTube playlist."""
-    return "playlist" in url.lower() or "list=" in url.lower()
+    """True for a link to a playlist itself, not to a video playing inside one.
+
+    `watch?v=ID&list=...` (and `youtu.be/ID?list=...`) is what the address bar
+    and the share button give while a playlist or a Mix plays. Reading those
+    as the playlist turned "download this video" into dozens of downloads, and
+    a Mix (list=RD...) never ends. They get the one video; --playlist, or the
+    playlist switch in the menu, asks for the whole list.
+    """
+    host, query = _query(url)
+    if "list" not in query:
+        return False
+    return "v" not in query and not host.endswith("youtu.be")
+
+
+def _archive_name(mode: str) -> str:
+    """Download-archive file for `mode`.
+
+    yt-dlp records a video id once it is done, whatever was downloaded. One
+    shared file meant the MP3 of a video fetched earlier was skipped as
+    "already downloaded", and the run still reported success. Video keeps the
+    original name so existing archives go on working.
+    """
+    return ".yt_archive.txt" if mode == "video" else f".yt_archive_{mode}.txt"
 
 
 def _print_download_line(line: str) -> None:
@@ -74,6 +109,11 @@ def run_youtube_downloader(
     print_step(f"Preparing download in: [bold]{escape(output_dir)}[/bold]")
     if is_playlist:
         print_step("📚 Playlist mode activated.")
+    elif _in_a_playlist(clean_url):
+        console.print(
+            "[dim]This link is a video playing inside a playlist: downloading only the "
+            "video. Use --playlist (or the playlist switch in the menu) for the whole list.[/dim]"
+        )
 
     # File naming template: 
     # For playlists, it creates a folder named after the playlist.
@@ -91,7 +131,7 @@ def run_youtube_downloader(
     if resume:
         cmd.extend(['--continue', '--no-overwrites'])
         # Archive file ensures that re-running the same URL skips videos that are already finished.
-        archive = os.path.join(output_dir, '.yt_archive.txt')
+        archive = os.path.join(output_dir, _archive_name(mode))
         cmd.extend(['--download-archive', archive])
 
     if is_playlist:

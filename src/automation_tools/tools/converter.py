@@ -2,7 +2,7 @@ from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 import os
 import tempfile
-from typing import Any
+from typing import Any, List, cast
 
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
 
@@ -148,7 +148,7 @@ def run_pdf_to_image(input_path: str, output_format: str = "png", dpi: int = 200
         return False
 
     try:
-        from pdf2image import convert_from_path  # type: ignore
+        from pdf2image import convert_from_path
     except ImportError:
         print_error(
             "Missing 'pdf2image'. Install it with 'pip install pdf2image' and 'poppler' binary "
@@ -171,10 +171,12 @@ def run_pdf_to_image(input_path: str, output_format: str = "png", dpi: int = 200
         # ignore_cleanup_errors: after a cancel poppler may still be writing here,
         # and a failed cleanup must not replace the cancellation with an error.
         with tempfile.TemporaryDirectory(prefix="pdf-pages-", ignore_cleanup_errors=True) as staging:
-            page_paths = cancel.interruptible(lambda: convert_from_path(
+            # paths_only=True makes pdf2image return file paths, although its
+            # annotations always promise Image objects.
+            page_paths = cast(List[str], cancel.interruptible(lambda: convert_from_path(
                 input_path, dpi=dpi, output_folder=staging,
                 paths_only=True, fmt=fmt,
-            ))
+            )))
             for i, page_path in enumerate(page_paths, 1):
                 cancel.check()
                 out = os.path.join(out_dir, f"page_{i:03d}.{fmt}")

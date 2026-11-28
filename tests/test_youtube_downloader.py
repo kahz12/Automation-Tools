@@ -1,10 +1,48 @@
+import os
+
+import pytest
+
 from automation_tools.tools import youtube_downloader as yt
 
 
 def test_is_playlist():
     assert yt._is_playlist("https://www.youtube.com/playlist?list=PLxyz") is True
-    assert yt._is_playlist("https://youtube.com/watch?v=abc&list=PLxyz") is True
     assert yt._is_playlist("https://youtu.be/abc") is False
+    assert yt._is_playlist("https://[x") is False
+
+
+@pytest.mark.parametrize("url", [
+    "https://youtube.com/watch?v=abc&list=PLxyz",
+    "https://www.youtube.com/watch?v=abc&list=RDabc&start_radio=1",
+    "https://youtu.be/abc?list=PLxyz",
+])
+def test_a_video_playing_inside_a_playlist_is_just_the_video(url):
+    """A Mix link (list=RD...) used to download the endless Mix instead."""
+    assert yt._is_playlist(url) is False
+    assert yt._in_a_playlist(url) is True
+
+
+def test_the_playlist_flag_still_downloads_the_whole_list(monkeypatch, tmp_path):
+    captured = _capture(monkeypatch, tmp_path)
+    yt.run_youtube_downloader("https://youtube.com/watch?v=abc&list=PLxyz",
+                              playlist=True, resume=False)
+    assert "--yes-playlist" in captured["cmd"]
+
+
+def _archive(cmd):
+    return os.path.basename(cmd[cmd.index("--download-archive") + 1])
+
+
+def test_video_and_audio_keep_separate_download_archives(monkeypatch, tmp_path):
+    """One shared archive made the MP3 of an already downloaded video a no-op."""
+    captured = _capture(monkeypatch, tmp_path)
+    yt.run_youtube_downloader("https://youtu.be/abc", mode="video")
+    video = _archive(captured["cmd"])
+    yt.run_youtube_downloader("https://youtu.be/abc", mode="audio")
+    audio = _archive(captured["cmd"])
+
+    assert video == ".yt_archive.txt", "existing archives must keep working"
+    assert audio != video
 
 
 def _capture(monkeypatch, tmp_path):

@@ -344,8 +344,14 @@ def evaluar_alertas(product: Dict[str, Any], precio_actual: float, settings: Dic
 
 # ─── Main Check Logic ───
 
-def detect_stock(soup: BeautifulSoup, price: Optional[float]) -> bool:
-    """Heuristic: in stock when there is a price and no out-of-stock wording on the page."""
+def detect_stock(soup: BeautifulSoup, price: Optional[float]) -> Optional[bool]:
+    """Heuristic stock state: False on out-of-stock wording, True when there is a price.
+
+    None when neither is there. A missing price usually means the scraper no
+    longer matches the page (a redesign, a captcha), not that the product sold
+    out, and reporting it as out of stock sent a false alert followed by a
+    false "back in stock" the next time the price was found.
+    """
     page_text = soup.get_text(" ", strip=True).lower()
     signals_out = [
         "out of stock", "sin stock", "agotado", "no disponible",
@@ -353,7 +359,7 @@ def detect_stock(soup: BeautifulSoup, price: Optional[float]) -> bool:
     ]
     if any(s in page_text for s in signals_out):
         return False
-    return price is not None
+    return True if price is not None else None
 
 
 def evaluar_stock(product: Dict[str, Any], disponible: bool, settings: Dict[str, Any]) -> None:
@@ -387,35 +393,56 @@ def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
     url    = product.get("url", "")
     nombre = product.get("name", "Product")
     moneda = settings.get("currency_code", "$")
+    access_token = settings.get("ml_access_token", "")
 
     console.print(f"  [dim]🔍 Checking:[/dim] {nombre}...")
 
     try:
+        price: Optional[float] = None
+
+        # With a token, MercadoLibre's API goes before the page. It answers
+        # when the store blocks scrapers, which is exactly when the page
+        # request below fails, and the token is meant for that case.
+        item_id = extract_ml_item_id(url) if "mercadolibre" in url else None
+        if item_id and access_token:
+            price = cancel.interruptible(lambda: check_mercadolibre_api(item_id, access_token))
+            if price:
+                logger.info(f"ML price via API: {price}")
+
         _throttle(url)
 
-        response = cancel.interruptible(
-            lambda: requests.get(url, headers=get_headers(), timeout=15)
-        )
-        if response.status_code != 200:
-            console.print(f"     [yellow]⚠️  HTTP {response.status_code}[/yellow]")
-            logger.warning(f"{nombre}: HTTP {response.status_code}")
-            return
+        soup: Optional[BeautifulSoup] = None
+        try:
+            response = cancel.interruptible(
+                lambda: requests.get(url, headers=get_headers(), timeout=15)
+            )
+        except requests.RequestException:
+            if price is None:
+                raise
+            response = None  # the API already gave the price; the page was only for stock
+        if response is not None:
+            if response.status_code == 200:
+                soup = BeautifulSoup(response.content, "html.parser")
+            elif price is None:
+                console.print(f"     [yellow]⚠️  HTTP {response.status_code}[/yellow]")
+                logger.warning(f"{nombre}: HTTP {response.status_code}")
+                return
 
-        soup         = BeautifulSoup(response.content, "html.parser")
-        access_token = settings.get("ml_access_token", "")
-        price        = None
+        # Dispatch to specific scrapers (the ML API, if any, was asked above)
+        if price is None and soup is not None:
+            if "mercadolibre" in url:
+                price = check_mercadolibre(url, soup, settings)
+            elif "amazon" in url:
+                price = check_amazon(soup, settings)
 
-        # Dispatch to specific scrapers
-        if "mercadolibre" in url:
-            price = check_mercadolibre(url, soup, settings, access_token)
-        elif "amazon" in url:
-            price = check_amazon(soup, settings)
-
-        disponible = detect_stock(soup, price)
-        evaluar_stock(product, disponible, settings)
+        # Unknown stock (no page, or no price and no out-of-stock wording)
+        # leaves the stored state alone rather than flipping it.
+        disponible = detect_stock(soup, price) if soup is not None else None
+        if disponible is not None:
+            evaluar_stock(product, disponible, settings)
 
         if price is None:
-            if not disponible:
+            if disponible is False:
                 console.print("     [yellow]🚫 Product not available[/yellow]")
             else:
                 console.print("     [red]❌ Price not detected.[/red]")

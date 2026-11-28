@@ -52,7 +52,8 @@ El conjunto está diseñado para que un comando equivocado no destruya datos:
   cualquier ejecución con `--json`), la respuesta se toma como "no" y el paso
   se omite.
 - **Deshacer cuando es posible.** El organizador de Descargas registra cada
-  movimiento y puede devolver los archivos a su sitio.
+  movimiento y puede devolver los archivos a su sitio (salvo los que sustituyó
+  con `--policy overwrite`).
 
 Los borrados que realiza la herramienta son definitivos: los archivos no van a
 la papelera del sistema. Revisa siempre primero el resultado de la simulación.
@@ -158,7 +159,9 @@ pip install -e .
 ### 2.7 Desinstalar
 
 1. Borra los lanzadores: `rm ~/.local/bin/automation-tools ~/.local/bin/atools`
-2. Borra la carpeta del proyecto: `rm -rf ~/Automation-Tools`
+   (en Termux: `rm $PREFIX/bin/automation-tools $PREFIX/bin/atools`).
+2. Borra la carpeta del proyecto: `rm -rf ~/Automation-Tools` (o la carpeta
+   que indicaste en `AUTOMATION_TOOLS_DIR`).
 3. Si quieres, borra los datos guardados (historial de precios, registros,
    historial para deshacer); consulta
    [Ubicación de los datos](#131-ubicación-de-los-datos).
@@ -174,13 +177,22 @@ monitor de precios.
 ### 3.1 Dónde se leen los archivos de configuración
 
 Los archivos de configuración (`.env` y `productos_a_monitorear.json`) se
-buscan en este orden, y se usa el primero que se encuentre:
+buscan en tres lugares, en este orden:
 
 1. La carpeta desde la que ejecutas el comando.
 2. El directorio de datos (consulta
    [Ubicación de los datos](#131-ubicación-de-los-datos)), por ejemplo
    `~/.local/share/automation-tools/` en Linux.
 3. La carpeta del proyecto.
+
+Los dos archivos se tratan de forma distinta:
+
+- **`productos_a_monitorear.json`**: se usa el primero que se encuentre.
+- **`.env`**: se leen todos los que se encuentren y se combinan variable a
+  variable. Si una variable aparece en más de un archivo, gana el primero según
+  el orden anterior. Una línea sin valor (`OPENAI_API_KEY=`) se ignora, así que
+  una copia de la plantilla sin rellenar nunca oculta una clave definida en
+  otro archivo.
 
 En una copia instalada, el directorio de datos es el lugar recomendado: así los
 archivos se encuentran sin importar la carpeta en la que trabajes.
@@ -192,11 +204,18 @@ sobre los valores de los archivos `.env`.
 
 Las herramientas de IA (resumidor, traductor, generador de README, OCR y
 transcriptor) necesitan una clave de API de al menos un proveedor. Copia la
-plantilla y rellena solo las claves que tengas:
+plantilla y rellena solo las claves que tengas; las que queden vacías se
+ignoran:
 
 ```bash
-cp .env.example ~/.local/share/automation-tools/.env
+mkdir -p ~/.local/share/automation-tools
+cp ~/Automation-Tools/.env.example ~/.local/share/automation-tools/.env
 ```
+
+Estos comandos suponen Linux o Termux y la carpeta por defecto del instalador.
+Cambia `~/Automation-Tools` si clonaste el proyecto en otro lugar, y en macOS o
+Windows usa el directorio de datos indicado en
+[Ubicación de los datos](#131-ubicación-de-los-datos).
 
 Ejemplo de `.env`:
 
@@ -270,7 +289,8 @@ El monitor lee la lista de productos y la configuración de notificaciones de
 `productos_a_monitorear.json`. Créalo a partir de la plantilla:
 
 ```bash
-cp productos_a_monitorear.example.json ~/.local/share/automation-tools/productos_a_monitorear.json
+mkdir -p ~/.local/share/automation-tools
+cp ~/Automation-Tools/productos_a_monitorear.example.json ~/.local/share/automation-tools/productos_a_monitorear.json
 ```
 
 El archivo tiene dos secciones:
@@ -305,7 +325,7 @@ El archivo tiene dos secciones:
 | `thousands_separator` | El carácter que usa la tienda entre los miles: `","` o `"."`. |
 | `telegram_token` | Token de tu bot de Telegram. Déjalo vacío para desactivar las notificaciones por Telegram. |
 | `telegram_chat_id` | Tu identificador de chat de Telegram. |
-| `ml_access_token` | Token opcional de la API de MercadoLibre. Si está presente, los precios se leen de la API oficial en lugar de la página web, lo que es más fiable. |
+| `ml_access_token` | Token opcional de la API de MercadoLibre. Si está presente, los precios se consultan primero en la API oficial, que sigue funcionando cuando la tienda bloquea las peticiones automáticas a la página. |
 
 **`products`**
 
@@ -317,7 +337,9 @@ El archivo tiene dos secciones:
 | `alert_drop_percent` | No | Se envía una alerta cuando el precio baja al menos este porcentaje respecto a la comprobación anterior. |
 
 El monitor también detecta cambios de existencias y avisa cuando un producto
-se agota o vuelve a estar disponible.
+se agota o vuelve a estar disponible. Si no se puede leer el precio y la página
+no dice que el producto esté agotado, el estado de existencias guardado no
+cambia, de modo que una lectura fallida nunca genera una alerta falsa.
 
 **Configurar las notificaciones de Telegram**
 
@@ -396,9 +418,16 @@ Cancelar detiene la herramienta en el siguiente punto seguro. Los archivos ya
 escritos se conservan, y el organizador registra los movimientos hechos antes
 de la cancelación para que puedan deshacerse.
 
-Los formularios de las herramientas de IA incluyen un selector de proveedor y
-un campo de clave de API. El campo se rellena con tu configuración; una clave
-escrita ahí se usa para esa ejecución.
+Cada formulario ofrece las mismas opciones que la versión de línea de comandos
+de la herramienta, descritas en las secciones 6 a 10. La única excepción es
+`--password-file` de la bóveda, pensada para scripts; en el panel la contraseña
+se escribe en campos ocultos.
+
+Los formularios de las herramientas de IA incluyen un selector de proveedor, un
+campo de clave de API y un campo opcional de modelo. El campo de clave se
+rellena con tu configuración; una clave o un modelo escritos ahí se usan para
+esa ejecución. Al elegir otro proveedor el campo de modelo se vacía, porque los
+nombres de modelo cambian de un proveedor a otro.
 
 ---
 
@@ -561,7 +590,7 @@ atools organizer [--policy {rename,skip,overwrite}] [--undo]
 |---|---|
 | `--policy rename` | Si ya existe un archivo con el mismo nombre en la carpeta de destino, añade `_1`, `_2` al nuevo (por defecto). |
 | `--policy skip` | Deja el archivo donde está. |
-| `--policy overwrite` | Sustituye el archivo existente. |
+| `--policy overwrite` | Sustituye el archivo existente. El archivo sustituido se pierde; `--undo` no puede recuperarlo. |
 | `--undo` | Devuelve a su sitio los archivos de la ejecución más reciente. |
 
 La carpeta de Descargas se detecta automáticamente: la carpeta compartida
@@ -579,9 +608,18 @@ La carpeta de Descargas se detecta automáticamente: la carpeta compartida
 | `Programación` | py, js, html, css, json, xml, java, c, cpp, ts, go, rs, md |
 | `Otros` | Todo lo demás |
 
-Cada ejecución guarda un archivo de historial en el directorio de datos.
-`--undo` revierte la ejecución más reciente; ejecútalo de nuevo para revertir
-la anterior. En el panel también puedes listar el historial guardado.
+Cada ejecución guarda un registro en `.organizer_history/`, dentro del
+directorio de datos. `--undo` revierte la ejecución más reciente y, cuando
+todos los archivos han vuelto a su sitio, borra su registro, de modo que al
+ejecutarlo de nuevo se revierte la anterior.
+
+Si algunos archivos no pueden devolverse (se borraron o movieron después, o ya
+hay un archivo con el mismo nombre en Descargas), el registro se conserva para
+que un `--undo` posterior pueda reintentarlos, y cada nuevo `--undo` sigue
+apuntando a esa misma ejecución. Para llegar a ejecuciones anteriores, resuelve
+los archivos que aparecen como no encontrados u omitidos, o borra ese registro
+de `.organizer_history/`. En el panel también puedes listar el historial
+guardado.
 
 ### 6.3 Buscador de duplicados (`duplicate_finder`)
 
@@ -777,8 +815,9 @@ atools converter <archivo-o-carpeta> <formato> [opciones]
 | `--dpi N` | Resolución al convertir un PDF. Por defecto `200`. |
 
 Los archivos nuevos se guardan junto a los originales. Si el nombre ya existe,
-se añade un sufijo. Las imágenes con transparencia convertidas a JPG reciben
-un fondo sólido, porque JPG no admite transparencia. Las páginas de un PDF se
+se añade un sufijo. JPG no admite transparencia, así que esta se descarta al
+convertir a JPG; las zonas transparentes pueden mostrar colores inesperados.
+Las páginas de un PDF se
 escriben en `<nombre>_pages/` como `page_001.png`, `page_002.png`, etc.
 
 ```bash
@@ -841,7 +880,10 @@ Entradas admitidas: `.docx`, `.odt`, `.pptx`, `.txt`, `.md`, `.markdown`,
 
 Nombres de salida por defecto: `document` escribe `<nombre>.pdf` junto al
 original; `images` escribe `<primera entrada>_images.pdf`; `merge` escribe
-`<primera entrada>_merged.pdf`.
+`<primera entrada>_merged.pdf`. Si el archivo de salida ya existe, la
+herramienta pregunta antes de reemplazarlo (en ejecuciones desatendidas se
+conserva el existente) y nunca escribe sobre uno de sus propios archivos de
+entrada.
 
 Con LibreOffice instalado, los documentos de oficina conservan su diseño,
 imágenes y tablas. Sin él, un motor integrado genera un PDF limpio con el
@@ -872,8 +914,8 @@ Las selecciones de páginas empiezan en 1 y combinan rangos y páginas sueltas:
 `"1-3,5,8-10"`. La rotación es en sentido horario y se aplica a todas las
 páginas salvo que se indique `--pages`. Si omites la contraseña en `encrypt` o
 `decrypt`, se pide sin mostrarla en pantalla, lo que es más seguro que
-escribirla en el comando. La herramienta pregunta antes de sobrescribir un
-archivo de salida existente.
+escribirla en el comando. Todos los subcomandos salvo `split` preguntan antes
+de sobrescribir un archivo de salida existente.
 
 ```bash
 atools pdf_toolkit merge "intro.pdf,cuerpo.pdf,anexo.pdf" libro.pdf
@@ -1076,14 +1118,16 @@ atools youtube_downloader <url> [--mode {video,audio}] [--playlist] [--no-resume
 |---|---|
 | `--mode video` | La mejor calidad disponible en MP4 (por defecto). |
 | `--mode audio` | Solo audio, convertido a MP3 con la mejor calidad. Requiere `ffmpeg`. |
-| `--playlist` | Fuerza el modo lista de reproducción. Las URL de listas se detectan automáticamente. |
+| `--playlist` | Descarga la lista completa. Los enlaces a la página de una lista (`/playlist?list=...`) se detectan automáticamente. Un enlace a un vídeo que se reproduce dentro de una lista o un Mix (`watch?v=...&list=...`) descarga solo ese vídeo, salvo que se use esta opción. |
 | `--no-resume` | No reanuda descargas parciales ni omite elementos ya descargados. |
 
 Los archivos se guardan en tu carpeta de Descargas. Una lista de reproducción
 va a una subcarpeta con su nombre, con cada archivo numerado
-(`001 - Título.mp4`). Un registro de descargas terminadas (`.yt_archive.txt`
-en la carpeta de Descargas) permite volver a ejecutar la misma lista para
-obtener solo los vídeos nuevos.
+(`001 - Título.mp4`). Los registros de descargas terminadas, en la carpeta de
+Descargas (`.yt_archive.txt` para vídeo y `.yt_archive_audio.txt` para audio),
+permiten volver a ejecutar la misma lista para obtener solo lo nuevo. Vídeo y
+audio se registran por separado, así que puedes descargar el MP3 de un vídeo
+que ya tienes.
 
 ```bash
 atools youtube_downloader "https://youtu.be/ID_DEL_VIDEO"
@@ -1343,7 +1387,7 @@ Ayuda a gestionar los archivos `.env`, que suelen contener secretos.
 
 | Acción | Uso | Resultado |
 |---|---|---|
-| `generate` | `atools env_manager generate .env [--out ARCHIVO]` | Escribe una plantilla con las mismas claves y los valores vacíos. Por defecto: `.env.example`. Los comentarios se conservan. |
+| `generate` | `atools env_manager generate .env [--out ARCHIVO]` | Escribe una plantilla con las mismas claves y los valores vacíos. Por defecto: `.env.example`. Los comentarios se conservan, pero las asignaciones comentadas (`# CLAVE=valor`) también pierden su valor. |
 | `scan` | `atools env_manager scan <carpeta>` | Enumera los archivos `.env`, `*.env.local` y `*.env.development`, omitiendo `node_modules`, `venv`, `.venv`, `env`, `.git` y `__pycache__`. |
 | `validate` | `atools env_manager validate .env --example .env.example` | Informa de las claves que faltan en `.env` y de las que no están en la plantilla. Código de salida `1` si difieren. |
 
@@ -1406,15 +1450,15 @@ atools flac_check <archivo-o-carpeta> [opciones]
 | `-x`, `--exclude PATRONES` | Patrones a omitir, por ejemplo `"demos/*"`. |
 | `--export ARCHIVO` | Guarda un informe CSV. |
 | `--spectrograms CARPETA` | Guarda una imagen del espectro por archivo, para revisarla visualmente. |
-| `--no-md5` | Omite la verificación completa de la suma de comprobación. Mucho más rápido, pero no detecta corrupción. |
+| `--no-md5` | Omite la decodificación completa de cada archivo. Mucho más rápido, pero se pierden dos comprobaciones: la corrupción y los archivos de 24 bits que en realidad son de 16 bits rellenados con ceros. |
 | `--seconds N` | Segundos de audio analizados por archivo. Por defecto `30`. |
 | `--all` | Enumera también los archivos que superaron la prueba. |
 
 | Veredicto | Significado |
 |---|---|
-| authentic | Audio de rango completo y la suma de comprobación interna del archivo coincide. |
+| authentic | Audio de rango completo y la suma de comprobación interna del archivo coincide. Con `--no-md5` solo significa audio de rango completo: no se comprobaron ni la suma ni la profundidad de bits. |
 | transcoded | Corte brusco de frecuencias típico de un codificador con pérdida. Fue un MP3 o similar. |
-| upscaled | La frecuencia de muestreo o la profundidad de bits declaradas son mayores que el contenido real (por ejemplo, "24 bits/96 kHz" que en realidad es 16 bits/44,1 kHz). |
+| upscaled | La frecuencia de muestreo o la profundidad de bits declaradas son mayores que el contenido real (por ejemplo, "24 bits/96 kHz" que en realidad es 16 bits/44,1 kHz). La profundidad de bits solo se comprueba sin `--no-md5`. |
 | corrupt | La suma de comprobación guardada en el archivo no coincide con su audio. Es una prueba, no una estimación. |
 | inconclusive | No hay suficiente contenido de alta frecuencia para decidir. Es habitual en grabaciones suaves, antiguas o con poca instrumentación. No es una acusación. |
 | unreadable | No es un FLAC válido o no pudo decodificarse. |
@@ -1426,8 +1470,8 @@ veredicto es inconclusive en lugar de una suposición. Usa `--spectrograms`
 para revisar los casos dudosos.
 
 ```bash
-atools flac_check ~/Música --no-md5 --export informe_flac.csv
-atools flac_check ~/Música/Album --spectrograms ./espectros --all
+atools flac_check ~/Música --no-md5 --export informe_flac.csv    # primera pasada rápida
+atools flac_check ~/Música/Album --spectrograms ./espectros --all  # comprobación completa
 ```
 
 Sin `ffmpeg`, solo se revisan las cabeceras y el análisis de audio se indica
@@ -1506,7 +1550,7 @@ atools similar_images ~/Imágenes --apply
 | La transcripción falla por tamaño | OpenAI y Groq aceptan hasta 25 MB. Comprime el audio o usa `--provider gemini`. |
 | Una herramienta en simulación no hizo nada | Es lo esperado. Añade `--apply` cuando la vista previa te parezca correcta. |
 | Una confirmación se omitió en un script | Las ejecuciones desatendidas responden "no". Usa el interruptor explícito (`--delete`, `--apply`) cuando la herramienta lo ofrezca. |
-| Falla la conversión de PDF a imagen | Instala Poppler (`poppler-utils`). |
+| Falla la conversión de PDF a imagen | Instala Poppler (`poppler-utils`). Si el mensaje menciona `pdf2image`, tu instalación es anterior a esa dependencia: actualiza como se indica en la [sección 2.6](#26-actualizar). |
 | Un documento de oficina se convirtió sin imágenes | LibreOffice no está instalado; instálalo para conservar el diseño completo. |
 | Todos los resultados FLAC son inconclusive u omitidos | Instala `ffmpeg`. |
 | Una descarga de YouTube deja el audio y el vídeo por separado | Instala `ffmpeg`, que une las pistas. |

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import threading
 from typing import Any, Callable, Optional
 from rich.text import Text
@@ -384,22 +385,6 @@ class ConfirmModal(ModalScreen[bool]):
 _CURRENT_EXECUTOR: Optional["ExecutionScreen"] = None
 
 
-def tui_progress(
-    current: Optional[float] = None,
-    total: Optional[float] = None,
-    message: Optional[str] = None,
-) -> None:
-    """Report optional progress from a tool running inside the TUI.
-
-    This is intentionally a no-op for CLI/library callers.  It lets existing
-    tool APIs gain a progress display without requiring a mandatory argument
-    or changing their standalone behaviour.
-    """
-    executor = _CURRENT_EXECUTOR
-    if executor is not None:
-        executor.update_progress(current=current, total=total, message=message)
-
-
 def tui_confirm(message: str, default: bool = False) -> bool:
     """Show a Textual confirm modal from a worker thread, block until answer."""
     executor = _CURRENT_EXECUTOR
@@ -436,7 +421,6 @@ class ExecutionScreen(Screen):
         # Builtins and C callables have no inspectable signature.
         with suppress(TypeError, ValueError):
             self._fn_params = inspect.signature(fn).parameters
-        self._confirm_event: Optional[threading.Event] = None
         self._confirm_modal: Optional[ConfirmModal] = None
 
     @property
@@ -466,7 +450,7 @@ class ExecutionScreen(Screen):
         # the screen had already reported completion.  Stopping the tool is
         # what `core.cancel` is for.
         """Starts the tool in a worker as soon as the screen appears."""
-        self._worker = self.run_worker(self._execute(), exclusive=True)
+        self.run_worker(self._execute(), exclusive=True)
 
     async def _execute(self) -> None:
         global _CURRENT_EXECUTOR
@@ -674,9 +658,7 @@ class ExecutionScreen(Screen):
                 result[0] = bool(answer)
                 event.set()
                 self._confirm_modal = None
-                self._confirm_event = None
             self._confirm_modal = ConfirmModal(message, default)
-            self._confirm_event = event
             self.app.push_screen(self._confirm_modal, _on_dismiss)
 
         try:
@@ -780,9 +762,41 @@ class ToolScreen(Screen):
     def _ival(inp: Input) -> str:
         return inp.value.strip()
 
+    # Path fields get the leading ~ expanded, as a shell would have done for
+    # the same path typed on the command line. Kept apart from `_ival` because
+    # free-text fields (patterns, watermark text) must stay literal.
+    @staticmethod
+    def _pval(inp: Input) -> str:
+        return os.path.expanduser(inp.value.strip())
+
+    @staticmethod
+    def _plist(inp: Input) -> list:
+        """A comma-separated list of paths, each with its ~ expanded."""
+        return [os.path.expanduser(p.strip()) for p in inp.value.split(",") if p.strip()]
+
     @staticmethod
     def _bval(sw: Switch) -> bool:
         return sw.value
+
+    def _int(self, inp: Input, name: str, default: int, low: int,
+             high: Optional[int] = None) -> Optional[int]:
+        """A whole-number field, clamped to [low, high]; empty means `default`.
+
+        None, with the reason shown on the form, when it is not a number.
+        Falling back to the default instead ran the tool with a value nobody
+        typed: "1O0" MB (a letter O) quietly became 100.
+        """
+        raw = inp.value.strip()
+        if not raw:
+            value = default
+        else:
+            try:
+                value = int(raw)
+            except ValueError:
+                self._err(f"{name} must be a whole number, not '{raw}'.")
+                return None
+        value = max(low, value)
+        return value if high is None else min(high, value)
 
 
 # ── Provider field mixin ────────────────────────────────────────────────────
@@ -834,9 +848,17 @@ class ProviderFieldMixin:
                     classes="field-label", id="api-key-label")
         yield Input(placeholder=PROVIDERS[current].key_hint,
                     password=True, id="api-key")
+        yield Label("Model (optional, empty = the provider's default):",
+                    classes="field-label")
+        yield Input(placeholder=self._default_model_hint(current), id="model")
+
+    def _default_model_hint(self, name: str) -> str:
+        from automation_tools.ai.registry import PROVIDERS
+        model = PROVIDERS[name].model_for(self.PROVIDER_CAPABILITY) if self.PROVIDER_CAPABILITY else None
+        return f"default: {model}" if model else ""
 
     def refresh_provider_key_field(self: Any, name: str) -> None:
-        """Re-labels and re-fills the key field for the selected provider."""
+        """Re-labels and re-fills the key and model fields for the selected provider."""
         from automation_tools.ai.registry import PROVIDERS
         from automation_tools.core.config import get_env_var
 
@@ -847,6 +869,11 @@ class ProviderFieldMixin:
         field = self.query_one("#api-key", Input)
         field.placeholder = spec.key_hint
         field.value = get_env_var(spec.env_key, "") or ""
+        # A model name belongs to one provider; carried over to another it
+        # would only fail at the API.
+        model = self.query_one("#model", Input)
+        model.placeholder = self._default_model_hint(name)
+        model.value = ""
 
     # Deliberately the `on_<message>` naming convention rather than `@on`:
     # `@on` handlers are collected by Textual's MessagePump metaclass, which
@@ -867,3 +894,7 @@ class ProviderFieldMixin:
         name = str(self.query_one("#provider", Select).value)
         key = self._ival(self.query_one("#api-key", Input)) or None
         return name, key
+
+    def _model_value(self: Any) -> Optional[str]:
+        """The model typed in, or None for the provider's default."""
+        return self._ival(self.query_one("#model", Input)) or None

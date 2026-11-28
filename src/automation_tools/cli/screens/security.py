@@ -38,13 +38,13 @@ class MetadataScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and shows the file's metadata."""
         from automation_tools.tools import metadata
-        filepath = self._ival(self.query_one("#filepath", Input))
+        filepath = self._pval(self.query_one("#filepath", Input))
         if not filepath:
             self._err("File path is required.")
             return
         export_path = None
         if self._bval(self.query_one("#export", Switch)):
-            export_path = self._ival(self.query_one("#export-path", Input)) or "metadata.json"
+            export_path = self._pval(self.query_one("#export-path", Input)) or "metadata.json"
         clean = self._bval(self.query_one("#clean", Switch))
         await self._run_tool(metadata.run_metadata_extractor,
                              filepath=filepath, export_path=export_path, clean_exif=clean)
@@ -62,11 +62,16 @@ class PasswordScreen(ToolScreen):
             yield RadioButton("🎲  Generate secure password", id="rb-secure", value=True)
             yield RadioButton("🧠  Generate memorable passphrase", id="rb-phrase")
             yield RadioButton("🛡️   Evaluate password strength", id="rb-strength")
+            yield RadioButton("📋  Copy a password to the clipboard", id="rb-copy")
         # Secure password section
         with Vertical(id="sec-secure", classes="sub-section"):
             yield Static("[dim #4b5563]── Secure Password ──────────────────[/]", classes="section-sep")
             yield Label("Length (4–128):", classes="field-label")
             yield Input(placeholder="16", id="length")
+            yield Label("Include uppercase letters (A–Z)?", classes="field-label")
+            yield Switch(id="upper", value=True)
+            yield Label("Include digits (0–9)?", classes="field-label")
+            yield Switch(id="digits", value=True)
             yield Label("Include symbols (!@#$…)?", classes="field-label")
             yield Switch(id="symbols", value=True)
             yield Label("Exclude ambiguous chars (I/l/1, O/0)?", classes="field-label")
@@ -84,6 +89,10 @@ class PasswordScreen(ToolScreen):
                 yield RadioButton("Dot  (.)", id="rb-sep-dot")
                 yield RadioButton("Underscore  (_)", id="rb-sep-us")
                 yield RadioButton("Space", id="rb-sep-space")
+                yield RadioButton("Other…", id="rb-sep-custom")
+            with Vertical(id="sec-sep-custom", classes="sub-section"):
+                yield Label("Custom separator:", classes="field-label")
+                yield Input(placeholder="e.g. +", id="sep-custom")
             yield Label("Capitalize words?", classes="field-label")
             yield Switch(id="capitalize", value=True)
             yield Label("Add number at end?", classes="field-label")
@@ -99,18 +108,31 @@ class PasswordScreen(ToolScreen):
             yield Input(placeholder="••••••••", password=True, id="check-pwd")
             yield Label("Check HaveIBeenPwned? (k-anonymity, secure)", classes="field-label")
             yield Switch(id="check-breach", value=True)
+        # Copy section
+        with Vertical(id="sec-copy", classes="sub-section"):
+            yield Static("[dim #4b5563]── Copy to Clipboard ────────────────[/]", classes="section-sep")
+            yield Label("Password to copy:", classes="field-label")
+            yield Input(placeholder="••••••••", password=True, id="copy-pwd")
+
+    _SECTIONS = ("secure", "phrase", "strength", "copy")
 
     def on_mount(self) -> None:
         """Hides the sections that only apply to the other options."""
-        self.query_one("#sec-phrase").display = False
-        self.query_one("#sec-strength").display = False
+        for name in self._SECTIONS[1:]:
+            self.query_one(f"#sec-{name}").display = False
+        self.query_one("#sec-sep-custom").display = False
 
     @on(RadioSet.Changed, "#action")
     def _action_changed(self, e: RadioSet.Changed) -> None:
         rid = e.pressed.id if e.pressed else "rb-secure"
-        self.query_one("#sec-secure").display = (rid == "rb-secure")
-        self.query_one("#sec-phrase").display = (rid == "rb-phrase")
-        self.query_one("#sec-strength").display = (rid == "rb-strength")
+        for name in self._SECTIONS:
+            self.query_one(f"#sec-{name}").display = (rid == f"rb-{name}")
+
+    @on(RadioSet.Changed, "#sep")
+    def _sep_changed(self, e: RadioSet.Changed) -> None:
+        self.query_one("#sec-sep-custom").display = (
+            (e.pressed.id if e.pressed else "") == "rb-sep-custom"
+        )
 
     async def action_do_run(self) -> None:
         """Generates passwords or passphrases, or evaluates the one entered."""
@@ -118,35 +140,41 @@ class PasswordScreen(ToolScreen):
         action = self._rval(self.query_one("#action", RadioSet)) or "rb-secure"
 
         if action == "rb-secure":
-            try:
-                length = max(4, min(128, int(self._ival(self.query_one("#length", Input)) or "16")))
-            except ValueError:
-                length = 16
-            try:
-                count = max(1, min(20, int(self._ival(self.query_one("#count-pwd", Input)) or "5")))
-            except ValueError:
-                count = 5
+            length = self._int(self.query_one("#length", Input), "Length", 16, 4, 128)
+            if length is None:
+                return
+            count = self._int(self.query_one("#count-pwd", Input), "How many", 5, 1, 20)
+            if count is None:
+                return
             await self._run_tool(
                 password_generator.run_generate_password,
                 length=length,
+                use_uppercase=self._bval(self.query_one("#upper", Switch)),
+                use_digits=self._bval(self.query_one("#digits", Switch)),
                 use_special=self._bval(self.query_one("#symbols", Switch)),
                 exclude_ambiguous=self._bval(self.query_one("#no-ambiguous", Switch)),
                 count=count,
             )
 
         elif action == "rb-phrase":
-            try:
-                num_words = max(2, min(10, int(self._ival(self.query_one("#num-words", Input)) or "4")))
-            except ValueError:
-                num_words = 4
+            num_words = self._int(self.query_one("#num-words", Input), "Number of words", 4, 2, 10)
+            if num_words is None:
+                return
             sep_map = {
                 "rb-sep-dash": "-", "rb-sep-dot": ".", "rb-sep-us": "_", "rb-sep-space": " "
             }
-            sep = sep_map.get(self._rval(self.query_one("#sep", RadioSet)) or "rb-sep-dash", "-")
-            try:
-                count = max(1, min(20, int(self._ival(self.query_one("#count-phrase", Input)) or "5")))
-            except ValueError:
-                count = 5
+            sep_choice = self._rval(self.query_one("#sep", RadioSet)) or "rb-sep-dash"
+            if sep_choice == "rb-sep-custom":
+                # Not stripped: a separator can be whitespace on purpose.
+                sep = self.query_one("#sep-custom", Input).value
+                if not sep:
+                    self._err("Enter the custom separator.")
+                    return
+            else:
+                sep = sep_map.get(sep_choice, "-")
+            count = self._int(self.query_one("#count-phrase", Input), "How many", 5, 1, 20)
+            if count is None:
+                return
             await self._run_tool(
                 password_generator.run_generate_passphrase,
                 num_words=num_words,
@@ -156,6 +184,13 @@ class PasswordScreen(ToolScreen):
                 add_special=self._bval(self.query_one("#add-special", Switch)),
                 count=count,
             )
+
+        elif action == "rb-copy":
+            pwd = self.query_one("#copy-pwd", Input).value
+            if not pwd:
+                self._err("Enter the password to copy.")
+                return
+            await self._run_tool(password_generator.run_copy_password, password=pwd)
 
         else:  # strength
             pwd = self.query_one("#check-pwd", Input).value
@@ -221,7 +256,7 @@ class VaultScreen(ToolScreen):
         """Validates the password and paths, then encrypts or decrypts."""
         from automation_tools.tools import vault
 
-        path = self._ival(self.query_one("#path", Input))
+        path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("Path is required.")
             return
@@ -252,7 +287,7 @@ class VaultScreen(ToolScreen):
             path=path,
             action=action,
             password=password,
-            output_dir=self._ival(self.query_one("#out-dir", Input)) or None,
+            output_dir=self._pval(self.query_one("#out-dir", Input)) or None,
             remove_originals=remove,
             recursive=self._bval(self.query_one("#recursive", Switch)),
             # The shred switch hides with "delete originals" but keeps its
@@ -281,6 +316,7 @@ class IntegrityScreen(ToolScreen):
             with RadioSet(id="algorithm"):
                 yield RadioButton("SHA-256  (recommended)", id="rb-sha256", value=True)
                 yield RadioButton("SHA-512", id="rb-sha512")
+                yield RadioButton("SHA-1  (legacy)", id="rb-sha1")
                 yield RadioButton("MD5  (fast, legacy)", id="rb-md5")
             yield Label("Manifest output path (optional):", classes="field-label")
             yield Input(placeholder="default: <directory>/checksums.sha256", id="output")
@@ -311,7 +347,7 @@ class IntegrityScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and creates or verifies the checksum manifest."""
         from automation_tools.tools import integrity
-        directory = self._ival(self.query_one("#dir", Input))
+        directory = self._pval(self.query_one("#dir", Input))
         if not directory:
             self._err("Directory is required.")
             return
@@ -321,7 +357,7 @@ class IntegrityScreen(ToolScreen):
         action = (self._rval(self.query_one("#action", RadioSet)) or "rb-create").replace("rb-", "")
 
         if action == "create":
-            alg_map = {"rb-sha256": "sha256", "rb-sha512": "sha512", "rb-md5": "md5"}
+            alg_map = {"rb-sha256": "sha256", "rb-sha512": "sha512", "rb-sha1": "sha1", "rb-md5": "md5"}
             algorithm = alg_map.get(
                 self._rval(self.query_one("#algorithm", RadioSet)) or "rb-sha256", "sha256"
             )
@@ -329,7 +365,7 @@ class IntegrityScreen(ToolScreen):
                 integrity.run_integrity,
                 action="create",
                 directory=directory,
-                output=self._ival(self.query_one("#output", Input)) or None,
+                output=self._pval(self.query_one("#output", Input)) or None,
                 algorithm=algorithm,
                 exclude=excludes,
                 include_hidden=include_hidden,
@@ -339,11 +375,12 @@ class IntegrityScreen(ToolScreen):
                 integrity.run_integrity,
                 action="verify",
                 directory=directory,
-                manifest=self._ival(self.query_one("#manifest", Input)) or None,
+                manifest=self._pval(self.query_one("#manifest", Input)) or None,
                 exclude=excludes,
                 include_hidden=include_hidden,
                 check_extra=self._bval(self.query_one("#extra", Switch)),
             )
+
 
 # ── 23. Dotenv & Config Manager ──────────────────────────────────────────────
 class EnvManagerScreen(ToolScreen):
@@ -382,18 +419,18 @@ class EnvManagerScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and runs the chosen .env action."""
         from automation_tools.tools import env_manager
-        
-        target_path = self._ival(self.query_one("#target-path", Input))
+
+        target_path = self._pval(self.query_one("#target-path", Input))
         if not target_path:
             self._err("Target path is required.")
             return
-            
+
         action_map = {"rb-generate": "generate", "rb-scan": "scan", "rb-validate": "validate"}
         action = action_map.get(self._rval(self.query_one("#action", RadioSet)) or "rb-generate")
-        
-        example_path = self._ival(self.query_one("#example-path", Input)) or None
-        out_path = self._ival(self.query_one("#out-path", Input)) or None
-        
+
+        example_path = self._pval(self.query_one("#example-path", Input)) or None
+        out_path = self._pval(self.query_one("#out-path", Input)) or None
+
         await self._run_tool(
             env_manager.run_env_manager,
             action=action,
@@ -401,7 +438,6 @@ class EnvManagerScreen(ToolScreen):
             example_path=example_path,
             out_path=out_path
         )
-
 
 
 # ── 25. File Type Verifier ──────────────────────────────────────────────────
@@ -436,7 +472,7 @@ class FileTypeScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and checks each file against its extension."""
         from automation_tools.tools import file_type
-        path = self._ival(self.query_one("#path", Input))
+        path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("A file or directory is required.")
             return
@@ -444,7 +480,7 @@ class FileTypeScreen(ToolScreen):
         excludes = [p.strip() for p in raw_exc.split(",") if p.strip()] if raw_exc else None
         export_path = None
         if self._bval(self.query_one("#export", Switch)):
-            export_path = self._ival(self.query_one("#export-path", Input)) or "file_types.csv"
+            export_path = self._pval(self.query_one("#export-path", Input)) or "file_types.csv"
         await self._run_tool(
             file_type.run_file_type_check,
             path=path,
@@ -453,7 +489,6 @@ class FileTypeScreen(ToolScreen):
             export_path=export_path,
             show_unknown=self._bval(self.query_one("#show-unknown", Switch)),
         )
-
 
 
 # ── 26. FLAC Authenticity ────────────────────────────────────────────────────
@@ -472,6 +507,8 @@ class FlacCheckScreen(ToolScreen):
         yield Label("Verify the stored checksum? (slower: decodes every file)",
                     classes="field-label")
         yield Switch(id="check-md5", value=True)
+        yield Label("Seconds of audio to analyse per file:", classes="field-label")
+        yield Input(placeholder="30", id="seconds")
         yield Label("Also list the files that passed?", classes="field-label")
         yield Switch(id="show-all", value=False)
         yield Label("Render a spectrogram per file?", classes="field-label")
@@ -501,19 +538,22 @@ class FlacCheckScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and checks whether the FLAC files are really lossless."""
         from automation_tools.tools import flac_check
-        path = self._ival(self.query_one("#path", Input))
+        path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("A FLAC file or folder is required.")
+            return
+        seconds = self._int(self.query_one("#seconds", Input), "Seconds", 30, 1)
+        if seconds is None:
             return
         raw_exc = self._ival(self.query_one("#excludes", Input))
         excludes = [p.strip() for p in raw_exc.split(",") if p.strip()] if raw_exc else None
         spectrogram_dir = None
         if self._bval(self.query_one("#spectrograms", Switch)):
-            spectrogram_dir = self._ival(
+            spectrogram_dir = self._pval(
                 self.query_one("#spectrograms-dir", Input)) or "spectrograms"
         export_path = None
         if self._bval(self.query_one("#export", Switch)):
-            export_path = self._ival(self.query_one("#export-path", Input)) or "flac_report.csv"
+            export_path = self._pval(self.query_one("#export-path", Input)) or "flac_report.csv"
         await self._run_tool(
             flac_check.run_flac_check,
             path=path,
@@ -522,5 +562,6 @@ class FlacCheckScreen(ToolScreen):
             export_path=export_path,
             spectrogram_dir=spectrogram_dir,
             check_md5=self._bval(self.query_one("#check-md5", Switch)),
+            seconds=seconds,
             show_all=self._bval(self.query_one("#show-all", Switch)),
         )

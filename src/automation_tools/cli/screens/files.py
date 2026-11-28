@@ -29,8 +29,16 @@ class RenamerScreen(ToolScreen):
         with Vertical(id="sec-patron", classes="sub-section"):
             yield Label("Pattern (use {:03d} for numbering):", classes="field-label")
             yield Input(placeholder="photo_{:03d}", id="pattern")
+            yield Label("Files that already follow the pattern:", classes="field-label")
+            with RadioSet(id="sequence"):
+                yield RadioButton("Keep them, continue after the highest number",
+                                  id="rb-seq-continue", value=True)
+                yield RadioButton("Renumber every file from 1", id="rb-seq-restart")
         # Fecha section
         with Vertical(id="sec-fecha", classes="sub-section"):
+            yield Label("Date format (%Y year, %m month, %d day, %H hour, %M minute):",
+                        classes="field-label")
+            yield Input(placeholder="%Y-%m-%d", id="date-format")
             yield Label("Keep original name as suffix?", classes="field-label")
             yield Switch(id="keep-name")
         # Replace section
@@ -68,17 +76,20 @@ class RenamerScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and previews or applies the renames."""
         from automation_tools.tools import renamer
-        directory = self._ival(self.query_one("#dir", Input))
+        directory = self._pval(self.query_one("#dir", Input))
         if not directory:
             self._err("Directory is required.")
             return
         mode_map = {"rb-patron": "patron", "rb-fecha": "fecha", "rb-replace": "reemplazo"}
         mode = mode_map.get(self._rval(self.query_one("#mode", RadioSet)) or "rb-patron", "patron")
         pattern, old_text, new_text, keep = None, None, "", False
+        date_format, continue_sequence = "%Y-%m-%d", True
         if mode == "patron":
             pattern = self._ival(self.query_one("#pattern", Input)) or None
+            continue_sequence = self._rval(self.query_one("#sequence", RadioSet)) != "rb-seq-restart"
         elif mode == "fecha":
             keep = self._bval(self.query_one("#keep-name", Switch))
+            date_format = self._ival(self.query_one("#date-format", Input)) or "%Y-%m-%d"
         elif mode == "reemplazo":
             # Not stripped: "replace spaces with underscores" and the reverse
             # are the commonest renames there are, and a stripped " " is "".
@@ -95,6 +106,7 @@ class RenamerScreen(ToolScreen):
             directory=directory, mode=mode, apply_changes=apply_changes,
             ext_filter=ext, pattern=pattern, keep_name=keep,
             old_text=old_text, new_text=new_text, preview=preview,
+            date_format=date_format, continue_sequence=continue_sequence,
         )
 
 
@@ -178,7 +190,7 @@ class DuplicatesScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and looks for files with identical content."""
         from automation_tools.tools import duplicate_finder
-        directory = self._ival(self.query_one("#dir", Input))
+        directory = self._pval(self.query_one("#dir", Input))
         if not directory:
             self._err("Directory is required.")
             return
@@ -186,7 +198,7 @@ class DuplicatesScreen(ToolScreen):
         excludes = [p.strip() for p in raw_exc.split(",") if p.strip()] if raw_exc else None
         export_path = None
         if self._bval(self.query_one("#export", Switch)):
-            export_path = self._ival(self.query_one("#export-path", Input)) or "duplicates.csv"
+            export_path = self._pval(self.query_one("#export-path", Input)) or "duplicates.csv"
         delete = self._bval(self.query_one("#delete", Switch))
         await self._run_tool(duplicate_finder.run_duplicate_finder,
                              directory=directory, auto_delete=delete,
@@ -228,19 +240,18 @@ class SimilarImagesScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and groups photos that look the same."""
         from automation_tools.tools import similar_images
-        directory = self._ival(self.query_one("#dir", Input))
+        directory = self._pval(self.query_one("#dir", Input))
         if not directory:
             self._err("Directory is required.")
             return
-        try:
-            threshold = max(0, min(64, int(self._ival(self.query_one("#threshold", Input)) or "5")))
-        except ValueError:
-            threshold = 5
+        threshold = self._int(self.query_one("#threshold", Input), "Threshold", 5, 0, 64)
+        if threshold is None:
+            return
         raw_exc = self._ival(self.query_one("#excludes", Input))
         excludes = [p.strip() for p in raw_exc.split(",") if p.strip()] if raw_exc else None
         export_path = None
         if self._bval(self.query_one("#export", Switch)):
-            export_path = self._ival(self.query_one("#export-path", Input)) or "similar_images.csv"
+            export_path = self._pval(self.query_one("#export-path", Input)) or "similar_images.csv"
         await self._run_tool(
             similar_images.run_similar_images,
             directory=directory,
@@ -310,23 +321,26 @@ class CleanerScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and scans for junk, large or old files."""
         from automation_tools.tools import space_cleaner
-        directory = self._ival(self.query_one("#dir", Input))
+        directory = self._pval(self.query_one("#dir", Input))
         if not directory:
             self._err("Directory is required.")
             return
-        try:
-            large_mb = max(1, int(self._ival(self.query_one("#large-mb", Input)) or "100"))
-        except ValueError:
-            large_mb = 100
-        try:
-            old_days = max(1, int(self._ival(self.query_one("#old-days", Input)) or "365"))
-        except ValueError:
-            old_days = 365
+        find_large = self._bval(self.query_one("#find-large", Switch))
+        find_old = self._bval(self.query_one("#find-old", Switch))
+        # Each threshold field is only on screen while its search is on.
+        large_mb = (self._int(self.query_one("#large-mb", Input), "Large file threshold", 100, 1)
+                    if find_large else 100)
+        if large_mb is None:
+            return
+        old_days = (self._int(self.query_one("#old-days", Input), "Age threshold", 365, 1)
+                    if find_old else 365)
+        if old_days is None:
+            return
         apply = self._bval(self.query_one("#apply", Switch))
         export_path = None
         if self._bval(self.query_one("#export", Switch)):
             export_path = (
-                self._ival(self.query_one("#export-path", Input)) or "cleaning_report.json"
+                self._pval(self.query_one("#export-path", Input)) or "cleaning_report.json"
             )
         await self._run_tool(
             space_cleaner.run_space_cleaner,
@@ -334,8 +348,8 @@ class CleanerScreen(ToolScreen):
             large_mb=large_mb,
             old_days=old_days,
             find_junk=self._bval(self.query_one("#find-junk", Switch)),
-            find_large=self._bval(self.query_one("#find-large", Switch)),
-            find_old=self._bval(self.query_one("#find-old", Switch)),
+            find_large=find_large,
+            find_old=find_old,
             apply=apply,
             delete_large_and_old=self._bval(self.query_one("#delete-all", Switch)) if apply else False,
             export_path=export_path,
@@ -364,6 +378,7 @@ class ArchiverScreen(ToolScreen):
             yield Label("Format:", classes="field-label")
             with RadioSet(id="create-format"):
                 yield RadioButton("zip", id="rb-zip", value=True)
+                yield RadioButton("tar  (uncompressed)", id="rb-tar")
                 yield RadioButton("tar.gz", id="rb-targz")
                 yield RadioButton("tar.bz2", id="rb-tarbz2")
             yield Label("Exclude patterns (comma-separated, optional):", classes="field-label")
@@ -414,17 +429,17 @@ class ArchiverScreen(ToolScreen):
         action = (self._rval(self.query_one("#action", RadioSet)) or "rb-create").replace("rb-", "")
 
         if action == "create":
-            sources = self._split(self._ival(self.query_one("#create-sources", Input)))
+            sources = self._plist(self.query_one("#create-sources", Input))
             if not sources:
                 self._err("At least one source file or folder is required.")
                 return
-            fmt_map = {"rb-zip": "zip", "rb-targz": "tar.gz", "rb-tarbz2": "tar.bz2"}
+            fmt_map = {"rb-zip": "zip", "rb-tar": "tar", "rb-targz": "tar.gz", "rb-tarbz2": "tar.bz2"}
             fmt = fmt_map.get(self._rval(self.query_one("#create-format", RadioSet)) or "rb-zip", "zip")
             await self._run_tool(
                 archiver.run_archiver,
                 action="create",
                 sources=sources,
-                output=self._ival(self.query_one("#create-output", Input)) or None,
+                output=self._pval(self.query_one("#create-output", Input)) or None,
                 fmt=fmt,
                 exclude=self._split(self._ival(self.query_one("#create-exclude", Input))),
                 include_hidden=self._bval(self.query_one("#create-hidden", Switch)),
@@ -432,14 +447,14 @@ class ArchiverScreen(ToolScreen):
             )
 
         elif action == "list":
-            archive = self._ival(self.query_one("#list-archive", Input))
+            archive = self._pval(self.query_one("#list-archive", Input))
             if not archive:
                 self._err("Archive path is required.")
                 return
             await self._run_tool(archiver.run_archiver, action="list", archive=archive)
 
         else:  # extract
-            archive = self._ival(self.query_one("#extract-archive", Input))
+            archive = self._pval(self.query_one("#extract-archive", Input))
             if not archive:
                 self._err("Archive path is required.")
                 return
@@ -447,7 +462,7 @@ class ArchiverScreen(ToolScreen):
                 archiver.run_archiver,
                 action="extract",
                 archive=archive,
-                dest=self._ival(self.query_one("#extract-dest", Input)) or None,
+                dest=self._pval(self.query_one("#extract-dest", Input)) or None,
                 overwrite=self._bval(self.query_one("#extract-overwrite", Switch)),
                 apply=self._bval(self.query_one("#extract-apply", Switch)),
             )
@@ -479,7 +494,7 @@ class LogAnalyzerScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and scans the logs for the given patterns."""
         from automation_tools.tools import log_analyzer
-        path = self._ival(self.query_one("#path", Input))
+        path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("Path is required.")
             return
@@ -487,11 +502,11 @@ class LogAnalyzerScreen(ToolScreen):
         if not keywords:
             self._err("Keywords are required.")
             return
-            
+
         use_regex = self._rval(self.query_one("#mode", RadioSet)) == "rb-regex"
         case_sensitive = self._bval(self.query_one("#case-sensitive", Switch))
-        out_path = self._ival(self.query_one("#out-path", Input)) or None
-        
+        out_path = self._pval(self.query_one("#out-path", Input)) or None
+
         await self._run_tool(
             log_analyzer.run_log_analyzer,
             path=path,

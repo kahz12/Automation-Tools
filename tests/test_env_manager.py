@@ -59,6 +59,28 @@ def test_generate_example_blanks_values_and_keeps_comments(tmp_path):
     assert "hunter2" not in template
 
 
+def test_generate_example_blanks_commented_out_values(tmp_path):
+    """An old key left in a comment ended up in the committed template."""
+    env = tmp_path / ".env"
+    env.write_text(
+        "# Production key, swapped in March\n"
+        "# STRIPE_KEY=sk_live_abc\n"
+        "#export OLD_TOKEN = tok_123\n"
+        "STRIPE_KEY=sk_test_xyz\n",
+        encoding="utf-8",
+    )
+
+    assert env_manager.generate_example(str(env)) is True
+
+    template = (tmp_path / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert template == [
+        "# Production key, swapped in March",
+        "# STRIPE_KEY=",
+        "#export OLD_TOKEN =",
+        "STRIPE_KEY=",
+    ]
+
+
 def test_generate_example_honours_an_explicit_output_path(tmp_path):
     env = tmp_path / ".env"
     env.write_text("A=1\n", encoding="utf-8")

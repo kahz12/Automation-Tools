@@ -92,3 +92,68 @@ def test_the_dry_run_hint_names_a_flag_that_exists(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "--apply" in out
     assert "apply_changes" not in out
+
+
+def _folder(tmp_path, names):
+    """Files whose content is their own original name, to follow them around."""
+    for name in names:
+        (tmp_path / name).write_text(name)
+
+
+def _contents(tmp_path):
+    return {p.name: p.read_text() for p in tmp_path.iterdir()}
+
+
+def test_restart_sequence_renumbers_from_one(tmp_path):
+    """Files already in sequence used to push the new ones to trip_001_1.jpg."""
+    _folder(tmp_path, ["IMG_a.jpg", "IMG_b.jpg", "trip_001.jpg", "trip_002.jpg"])
+
+    assert renamer.run_massive_rename(
+        str(tmp_path), mode="patron", pattern="trip_{:03d}",
+        continue_sequence=False, apply_changes=True,
+    ) is True
+
+    assert _contents(tmp_path) == {
+        "trip_001.jpg": "IMG_a.jpg",
+        "trip_002.jpg": "IMG_b.jpg",
+        "trip_003.jpg": "trip_001.jpg",
+        "trip_004.jpg": "trip_002.jpg",
+    }
+
+
+def test_restart_sequence_dry_run_shows_the_real_plan(tmp_path, capsys):
+    _folder(tmp_path, ["IMG_a.jpg", "trip_001.jpg"])
+
+    renamer.run_massive_rename(
+        str(tmp_path), mode="patron", pattern="trip_{:03d}", continue_sequence=False,
+    )
+
+    out = capsys.readouterr().out
+    assert "'IMG_a.jpg' -> 'trip_001.jpg'" in out
+    assert "_1.jpg" not in out
+
+
+def test_a_cycle_of_renames_swaps_without_losing_a_file(tmp_path):
+    _folder(tmp_path, ["a.txt", "b.txt"])
+
+    assert renamer._apply_renames(str(tmp_path), [("a.txt", "b.txt"), ("b.txt", "a.txt")]) == 2
+
+    assert _contents(tmp_path) == {"a.txt": "b.txt", "b.txt": "a.txt"}
+
+
+def test_a_failed_rename_is_never_written_over(tmp_path, monkeypatch):
+    """b.txt cannot move, so a.txt must not take its name."""
+    _folder(tmp_path, ["a.txt", "b.txt"])
+    real_rename = os.rename
+
+    def rename(src, dst):
+        if os.path.basename(src) == "b.txt":
+            raise OSError("locked")
+        real_rename(src, dst)
+
+    monkeypatch.setattr(renamer.os, "rename", rename)
+
+    applied = renamer._apply_renames(str(tmp_path), [("a.txt", "b.txt"), ("b.txt", "c.txt")])
+
+    assert applied == 0
+    assert _contents(tmp_path) == {"a.txt": "a.txt", "b.txt": "b.txt"}

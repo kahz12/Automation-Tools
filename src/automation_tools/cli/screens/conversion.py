@@ -33,6 +33,8 @@ class ConverterScreen(ToolScreen):
                 yield RadioButton("JPG", id="rb-jpg")
                 yield RadioButton("WEBP", id="rb-webp")
                 yield RadioButton("TIFF", id="rb-tiff")
+                yield RadioButton("BMP", id="rb-bmp")
+                yield RadioButton("GIF", id="rb-gif")
             with Vertical(id="sec-quality", classes="sub-section"):
                 yield Label("Quality (1–100):", classes="field-label")
                 yield Input(placeholder="85", id="quality")
@@ -43,6 +45,7 @@ class ConverterScreen(ToolScreen):
                 yield RadioButton("PNG", id="rb-pdf-png", value=True)
                 yield RadioButton("JPG", id="rb-pdf-jpg")
                 yield RadioButton("WEBP", id="rb-pdf-webp")
+                yield RadioButton("TIFF", id="rb-pdf-tiff")
             yield Label("DPI:", classes="field-label")
             yield Input(placeholder="200", id="dpi")
 
@@ -65,27 +68,30 @@ class ConverterScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and converts the images, or renders the PDF pages."""
         from automation_tools.tools import converter
-        path = self._ival(self.query_one("#path", Input))
+        path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("Path is required.")
             return
         mode = self._rval(self.query_one("#mode", RadioSet)) or "rb-img"
         if mode == "rb-pdf":
-            fmt_map = {"rb-pdf-png": "png", "rb-pdf-jpg": "jpg", "rb-pdf-webp": "webp"}
+            fmt_map = {"rb-pdf-png": "png", "rb-pdf-jpg": "jpg", "rb-pdf-webp": "webp",
+                       "rb-pdf-tiff": "tiff"}
             fmt = fmt_map.get(self._rval(self.query_one("#pdf-fmt", RadioSet)) or "rb-pdf-png", "png")
-            try:
-                dpi = max(50, min(600, int(self._ival(self.query_one("#dpi", Input)) or "200")))
-            except ValueError:
-                dpi = 200
+            dpi = self._int(self.query_one("#dpi", Input), "DPI", 200, 50, 600)
+            if dpi is None:
+                return
             await self._run_tool(converter.run_pdf_to_image, input_path=path,
                                  output_format=fmt, dpi=dpi)
         else:
-            fmt_map = {"rb-png": "png", "rb-jpg": "jpg", "rb-webp": "webp", "rb-tiff": "tiff"}
+            fmt_map = {"rb-png": "png", "rb-jpg": "jpg", "rb-webp": "webp", "rb-tiff": "tiff",
+                       "rb-bmp": "bmp", "rb-gif": "gif"}
             fmt = fmt_map.get(self._rval(self.query_one("#img-fmt", RadioSet)) or "rb-png", "png")
-            try:
-                quality = max(1, min(100, int(self._ival(self.query_one("#quality", Input)) or "85")))
-            except ValueError:
-                quality = 85
+            # The field is only on screen for the lossy formats.
+            quality: Optional[int] = 85
+            if fmt in ("jpg", "webp"):
+                quality = self._int(self.query_one("#quality", Input), "Quality", 85, 1, 100)
+                if quality is None:
+                    return
             await self._run_tool(converter.run_image_converter, input_path=path,
                                  output_format=fmt, quality=quality)
 
@@ -110,10 +116,6 @@ class ImageProcessorScreen(ToolScreen):
             yield Input(placeholder="1920", id="max-size")
             yield Label("Or scale by percentage (e.g. 50):", classes="field-label")
             yield Input(placeholder="(optional)", id="scale")
-        # Compress options
-        with Vertical(id="sec-compress", classes="sub-section"):
-            yield Label("Quality (1–100, lower = smaller file):", classes="field-label")
-            yield Input(placeholder="80", id="quality")
         # Watermark options
         with Vertical(id="sec-watermark", classes="sub-section"):
             yield Label("Watermark text:", classes="field-label")
@@ -127,6 +129,10 @@ class ImageProcessorScreen(ToolScreen):
                 yield RadioButton("Center", id="rb-center")
             yield Label("Opacity (0–100):", classes="field-label")
             yield Input(placeholder="50", id="wm-opacity")
+        # Every operation saves through the same encoder, so this applies to
+        # all three; compress is just the one that changes nothing else.
+        yield Label("JPEG/WebP quality (1–100, lower = smaller file):", classes="field-label")
+        yield Input(placeholder="80", id="quality")
         yield Label("Recurse into subfolders?", classes="field-label")
         yield Switch(id="recursive", value=False)
         yield Label("Output folder (leave empty for '<input>/processed'):",
@@ -135,62 +141,54 @@ class ImageProcessorScreen(ToolScreen):
 
     def on_mount(self) -> None:
         """Hides the sections that only apply to the other options."""
-        self.query_one("#sec-compress").display = False
         self.query_one("#sec-watermark").display = False
 
     @on(RadioSet.Changed, "#op")
     def _op_changed(self, e: RadioSet.Changed) -> None:
         rid = e.pressed.id if e.pressed else "rb-resize"
         self.query_one("#sec-resize").display = (rid == "rb-resize")
-        self.query_one("#sec-compress").display = (rid == "rb-compress")
         self.query_one("#sec-watermark").display = (rid == "rb-watermark")
 
     async def action_do_run(self) -> None:
         """Validates the form and resizes, compresses or watermarks the images."""
         from automation_tools.tools import image_processor
 
-        path = self._ival(self.query_one("#path", Input))
+        path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("Path is required.")
             return
 
         op_map = {"rb-resize": "resize", "rb-compress": "compress", "rb-watermark": "watermark"}
         operation = op_map.get(self._rval(self.query_one("#op", RadioSet)) or "rb-resize", "resize")
-        out_dir = self._ival(self.query_one("#out-dir", Input)) or None
+        out_dir = self._pval(self.query_one("#out-dir", Input)) or None
         recursive = self._bval(self.query_one("#recursive", Switch))
+        quality = self._int(self.query_one("#quality", Input), "Quality", 80, 1, 100)
+        if quality is None:
+            return
 
         kwargs: dict = {
             "input_path": path,
             "operation": operation,
             "output_dir": out_dir,
             "recursive": recursive,
+            "quality": quality,
         }
 
         if operation == "resize":
-            scale_raw = self._ival(self.query_one("#scale", Input))
-            max_raw = self._ival(self.query_one("#max-size", Input))
-            scale_percent = None
-            max_size = None
-            if scale_raw:
-                try:
-                    scale_percent = max(1, min(1000, int(scale_raw)))
-                except ValueError:
-                    self._err("Scale must be a whole number.")
+            scale_field = self.query_one("#scale", Input)
+            scale_percent: Optional[int] = None
+            max_size: Optional[int] = None
+            if scale_field.value.strip():
+                scale_percent = self._int(scale_field, "Scale", 100, 1, 1000)
+                if scale_percent is None:
                     return
             else:
-                try:
-                    max_size = max(1, int(max_raw or "1920"))
-                except ValueError:
-                    self._err("Max dimension must be a whole number.")
+                max_size = self._int(self.query_one("#max-size", Input), "Max dimension", 1920, 1)
+                if max_size is None:
                     return
             kwargs["scale_percent"] = scale_percent
             kwargs["max_size"] = max_size
-        elif operation == "compress":
-            try:
-                kwargs["quality"] = max(1, min(100, int(self._ival(self.query_one("#quality", Input)) or "80")))
-            except ValueError:
-                kwargs["quality"] = 80
-        else:  # watermark
+        elif operation == "watermark":
             text = self._ival(self.query_one("#wm-text", Input))
             if not text:
                 self._err("Watermark text is required.")
@@ -203,10 +201,10 @@ class ImageProcessorScreen(ToolScreen):
             kwargs["wm_position"] = pos_map.get(
                 self._rval(self.query_one("#wm-pos", RadioSet)) or "rb-br", "bottom-right"
             )
-            try:
-                kwargs["wm_opacity"] = max(0, min(100, int(self._ival(self.query_one("#wm-opacity", Input)) or "50")))
-            except ValueError:
-                kwargs["wm_opacity"] = 50
+            opacity = self._int(self.query_one("#wm-opacity", Input), "Opacity", 50, 0, 100)
+            if opacity is None:
+                return
+            kwargs["wm_opacity"] = opacity
 
         await self._run_tool(image_processor.run_batch_image_processor, **kwargs)
 
@@ -275,10 +273,6 @@ class PdfConverterScreen(ToolScreen):
         for name in self._SECTIONS:
             self.query_one(f"#sec-{name}").display = (name == selected)
 
-    @staticmethod
-    def _split(value: str) -> list:
-        return [item.strip() for item in value.split(",") if item.strip()]
-
     async def action_do_run(self) -> None:
         """Validates the form and builds the PDF for the chosen action."""
         from automation_tools.tools import pdf_builder
@@ -288,25 +282,25 @@ class PdfConverterScreen(ToolScreen):
         use_lo = self._bval(self.query_one("#use-lo", Switch))
 
         if action == "document":
-            src = self._ival(self.query_one("#doc-input", Input))
+            src = self._pval(self.query_one("#doc-input", Input))
             if not src:
                 self._err("A document path is required.")
                 return
-            inputs, out = [src], self._ival(self.query_one("#doc-out", Input)) or None
+            inputs, out = [src], self._pval(self.query_one("#doc-out", Input)) or None
             fit = True
         elif action == "images":
-            inputs = self._split(self._ival(self.query_one("#img-inputs", Input)))
+            inputs = self._plist(self.query_one("#img-inputs", Input))
             if not inputs:
                 self._err("At least one image file or folder is required.")
                 return
-            out = self._ival(self.query_one("#img-out", Input)) or None
+            out = self._pval(self.query_one("#img-out", Input)) or None
             fit = self._bval(self.query_one("#img-fit", Switch))
         else:  # merge
-            inputs = self._split(self._ival(self.query_one("#merge-inputs", Input)))
+            inputs = self._plist(self.query_one("#merge-inputs", Input))
             if not inputs:
                 self._err("At least one file or folder is required.")
                 return
-            out, fit = self._ival(self.query_one("#merge-out", Input)) or None, True
+            out, fit = self._pval(self.query_one("#merge-out", Input)) or None, True
 
         await self._run_tool(
             pdf_builder.run_pdf_builder,
@@ -413,8 +407,8 @@ class PdfToolkitScreen(ToolScreen):
         op = (self._rval(self.query_one("#op", RadioSet)) or "rb-merge").replace("rb-", "")
 
         if op == "merge":
-            inputs = self._ival(self.query_one("#merge-input", Input))
-            out = self._ival(self.query_one("#merge-out", Input))
+            inputs = ",".join(self._plist(self.query_one("#merge-input", Input)))
+            out = self._pval(self.query_one("#merge-out", Input))
             if not inputs:
                 self._err("Provide PDF files or a folder.")
                 return
@@ -424,15 +418,15 @@ class PdfToolkitScreen(ToolScreen):
             await self._run_tool(pdf_toolkit.run_pdf_merge, inputs=inputs, output_path=out)
 
         elif op == "split":
-            inp = self._ival(self.query_one("#split-input", Input))
+            inp = self._pval(self.query_one("#split-input", Input))
             if not inp:
                 self._err("PDF file is required.")
                 return
-            out = self._ival(self.query_one("#split-out", Input)) or None
+            out = self._pval(self.query_one("#split-out", Input)) or None
             await self._run_tool(pdf_toolkit.run_pdf_split, input_path=inp, output_dir=out)
 
         elif op == "extract":
-            inp = self._ival(self.query_one("#extract-input", Input))
+            inp = self._pval(self.query_one("#extract-input", Input))
             pages = self._ival(self.query_one("#extract-pages", Input))
             if not inp:
                 self._err("PDF file is required.")
@@ -440,24 +434,24 @@ class PdfToolkitScreen(ToolScreen):
             if not pages:
                 self._err("Page selection is required.")
                 return
-            out = self._ival(self.query_one("#extract-out", Input)) or None
+            out = self._pval(self.query_one("#extract-out", Input)) or None
             await self._run_tool(pdf_toolkit.run_pdf_extract, input_path=inp,
                                  pages=pages, output_path=out)
 
         elif op == "rotate":
-            inp = self._ival(self.query_one("#rotate-input", Input))
+            inp = self._pval(self.query_one("#rotate-input", Input))
             if not inp:
                 self._err("PDF file is required.")
                 return
             angle_map = {"rb-90": 90, "rb-180": 180, "rb-270": 270}
             angle = angle_map.get(self._rval(self.query_one("#rotate-angle", RadioSet)) or "rb-90", 90)
             pages = self._ival(self.query_one("#rotate-pages", Input)) or None
-            out = self._ival(self.query_one("#rotate-out", Input)) or None
+            out = self._pval(self.query_one("#rotate-out", Input)) or None
             await self._run_tool(pdf_toolkit.run_pdf_rotate, input_path=inp,
                                  angle=angle, pages=pages, output_path=out)
 
         elif op == "encrypt":
-            inp = self._ival(self.query_one("#encrypt-input", Input))
+            inp = self._pval(self.query_one("#encrypt-input", Input))
             pwd = self.query_one("#encrypt-pwd", Input).value
             if not inp:
                 self._err("PDF file is required.")
@@ -465,16 +459,16 @@ class PdfToolkitScreen(ToolScreen):
             if not pwd:
                 self._err("Password is required.")
                 return
-            out = self._ival(self.query_one("#encrypt-out", Input)) or None
+            out = self._pval(self.query_one("#encrypt-out", Input)) or None
             await self._run_tool(pdf_toolkit.run_pdf_encrypt, input_path=inp,
                                  password=pwd, output_path=out)
 
         else:  # decrypt
-            inp = self._ival(self.query_one("#decrypt-input", Input))
+            inp = self._pval(self.query_one("#decrypt-input", Input))
             pwd = self.query_one("#decrypt-pwd", Input).value
             if not inp:
                 self._err("PDF file is required.")
                 return
-            out = self._ival(self.query_one("#decrypt-out", Input)) or None
+            out = self._pval(self.query_one("#decrypt-out", Input)) or None
             await self._run_tool(pdf_toolkit.run_pdf_decrypt, input_path=inp,
                                  password=pwd, output_path=out)

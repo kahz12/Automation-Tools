@@ -49,7 +49,7 @@ The toolkit is designed so that a mistaken command does not destroy data:
   confirmation. When nobody can answer (a cron job, a pipe, or any `--json`
   run) the answer is treated as "no" and the step is skipped.
 - **Undo where possible.** The Downloads organizer records every move and can
-  put the files back.
+  put the files back (except files it replaced with `--policy overwrite`).
 
 Deletions performed by the toolkit are permanent; files are not sent to the
 system trash. Always review the dry-run output first.
@@ -155,7 +155,9 @@ pip install -e .
 ### 2.7 Uninstalling
 
 1. Delete the launchers: `rm ~/.local/bin/automation-tools ~/.local/bin/atools`
-2. Delete the project folder: `rm -rf ~/Automation-Tools`
+   (on Termux: `rm $PREFIX/bin/automation-tools $PREFIX/bin/atools`).
+2. Delete the project folder: `rm -rf ~/Automation-Tools` (or the folder you
+   set in `AUTOMATION_TOOLS_DIR`).
 3. Optionally delete saved data (price history, logs, undo history); see
    [Data locations](#131-data-locations).
 
@@ -169,12 +171,20 @@ downloader for private content, and the price monitor.
 ### 3.1 Where configuration files are read from
 
 Configuration files (`.env` and `productos_a_monitorear.json`) are searched in
-this order, and the first match wins:
+three places, in this order:
 
 1. The folder you run the command from.
 2. The data directory (see [Data locations](#131-data-locations)), for example
    `~/.local/share/automation-tools/` on Linux.
 3. The project folder.
+
+The two files are handled differently:
+
+- **`productos_a_monitorear.json`**: the first file found is used.
+- **`.env`**: every file found is read and combined variable by variable. When
+  a variable appears in more than one file, the first file in the order above
+  wins. A line without a value (`OPENAI_API_KEY=`) is ignored, so an unfilled
+  copy of the template never hides a key defined in another file.
 
 For an installed copy, the data directory is the recommended place: the files
 are then found regardless of the folder you work in.
@@ -186,11 +196,17 @@ precedence over values in `.env` files.
 
 The AI tools (summarizer, translator, README generator, OCR and transcriber)
 need an API key from at least one provider. Copy the template and fill in only
-the keys you have:
+the keys you have; keys left empty are ignored:
 
 ```bash
-cp .env.example ~/.local/share/automation-tools/.env
+mkdir -p ~/.local/share/automation-tools
+cp ~/Automation-Tools/.env.example ~/.local/share/automation-tools/.env
 ```
+
+These commands assume Linux or Termux and the installer's default folder.
+Replace `~/Automation-Tools` if you cloned the project elsewhere, and on macOS
+or Windows use the data directory listed in
+[Data locations](#131-data-locations).
 
 Example `.env`:
 
@@ -260,7 +276,8 @@ The monitor reads its product list and notification settings from
 `productos_a_monitorear.json`. Create it from the template:
 
 ```bash
-cp productos_a_monitorear.example.json ~/.local/share/automation-tools/productos_a_monitorear.json
+mkdir -p ~/.local/share/automation-tools
+cp ~/Automation-Tools/productos_a_monitorear.example.json ~/.local/share/automation-tools/productos_a_monitorear.json
 ```
 
 The file has two sections:
@@ -295,7 +312,7 @@ The file has two sections:
 | `thousands_separator` | The single character the store uses between thousands: `","` or `"."`. |
 | `telegram_token` | Token of your Telegram bot. Leave empty to disable Telegram notifications. |
 | `telegram_chat_id` | Your Telegram chat ID. |
-| `ml_access_token` | Optional MercadoLibre API token. When present, prices are read from the official API instead of the web page, which is more reliable. |
+| `ml_access_token` | Optional MercadoLibre API token. When present, prices are read from the official API first, which keeps working when the store blocks automated page requests. |
 
 **`products`**
 
@@ -307,7 +324,9 @@ The file has two sections:
 | `alert_drop_percent` | No | An alert is sent when the price falls by at least this percentage compared with the previous check. |
 
 The monitor also detects stock changes and notifies when a product goes out of
-stock or comes back.
+stock or comes back. When the price cannot be read and the page does not say
+the product is unavailable, the stored stock state is left unchanged, so a
+failed reading never produces a false alert.
 
 **Setting up Telegram notifications**
 
@@ -380,8 +399,15 @@ Cancelling stops the tool at the next safe point. Files already written are
 kept, and the organizer records any moves made before the cancellation so they
 can still be undone.
 
-AI tool forms include a provider selector and an API key field. The field is
-filled in from your configuration; a key typed there is used for that run.
+Each form offers the same options as the tool's command-line version,
+described in sections 6 to 10. The one exception is the vault's
+`--password-file`, which exists for scripts; in the dashboard the password is
+typed into hidden fields instead.
+
+AI tool forms include a provider selector, an API key field and an optional
+model field. The key field is filled in from your configuration; a key or model
+typed there is used for that run. Choosing another provider clears the model
+field, since model names differ between providers.
 
 ---
 
@@ -543,7 +569,7 @@ atools organizer [--policy {rename,skip,overwrite}] [--undo]
 |---|---|
 | `--policy rename` | If a file with the same name already exists in the category folder, add `_1`, `_2` to the new one (default). |
 | `--policy skip` | Leave the file where it is. |
-| `--policy overwrite` | Replace the existing file. |
+| `--policy overwrite` | Replace the existing file. The replaced file is lost; `--undo` cannot bring it back. |
 | `--undo` | Move back the files from the most recent run. |
 
 The Downloads folder is detected automatically: the shared `Download` folder
@@ -561,9 +587,16 @@ on Android, the system Downloads folder on Windows, and `~/Descargas` or
 | `Programación` | py, js, html, css, json, xml, java, c, cpp, ts, go, rs, md |
 | `Otros` | Everything else |
 
-Each run saves a history file in the data directory. `--undo` reverts the most
-recent run; run it again to revert the one before. In the dashboard you can
-also list the saved history.
+Each run saves a record in `.organizer_history/` inside the data directory.
+`--undo` reverts the most recent run and, once every file is back, deletes its
+record, so running it again reverts the run before.
+
+If some files cannot be returned (they were deleted or moved since, or a file
+with the same name is already in Downloads), the record is kept so a later
+`--undo` can retry them, and every further `--undo` keeps targeting that same
+run. To reach older runs, resolve the files reported as not found or skipped,
+or delete that record from `.organizer_history/`. In the dashboard you can also
+list the saved history.
 
 ### 6.3 Duplicate Finder (`duplicate_finder`)
 
@@ -756,8 +789,8 @@ atools converter <file-or-folder> <format> [options]
 | `--dpi N` | Resolution for PDF rendering. Default `200`. |
 
 New files are saved next to the originals. If the name is taken, a suffix is
-added. Transparent images converted to JPG get a solid background, because JPG
-does not support transparency. PDF pages are written to `<name>_pages/`
+added. JPG does not support transparency, so it is discarded when converting to
+JPG; transparent areas may show unexpected colors. PDF pages are written to `<name>_pages/`
 as `page_001.png`, `page_002.png` and so on.
 
 ```bash
@@ -820,7 +853,9 @@ Supported inputs: `.docx`, `.odt`, `.pptx`, `.txt`, `.md`, `.markdown`,
 
 Default output names: `document` writes `<name>.pdf` next to the source;
 `images` writes `<first input>_images.pdf`; `merge` writes
-`<first input>_merged.pdf`.
+`<first input>_merged.pdf`. If the output file already exists, the tool asks
+before replacing it (unattended runs keep the existing file), and it never
+writes over one of its own inputs.
 
 When LibreOffice is installed, office documents keep their layout, images and
 tables. Without it, a built-in engine produces a clean text PDF.
@@ -850,7 +885,8 @@ Page selections are 1-based and combine ranges and single pages:
 `"1-3,5,8-10"`. Rotation is clockwise and applies to all pages unless
 `--pages` is given. If you omit the password for `encrypt` or `decrypt`, it is
 requested without being shown on screen, which is safer than typing it in the
-command. The tool asks before overwriting an existing output file.
+command. Every subcommand except `split` asks before overwriting an existing
+output file.
 
 ```bash
 atools pdf_toolkit merge "intro.pdf,body.pdf,annex.pdf" book.pdf
@@ -1046,13 +1082,15 @@ atools youtube_downloader <url> [--mode {video,audio}] [--playlist] [--no-resume
 |---|---|
 | `--mode video` | Best available quality as MP4 (default). |
 | `--mode audio` | Audio only, converted to MP3 at the best quality. Requires `ffmpeg`. |
-| `--playlist` | Force playlist mode. Playlist URLs are detected automatically. |
+| `--playlist` | Download the whole playlist. Links to a playlist page (`/playlist?list=...`) are detected automatically. A link to a video playing inside a playlist or a Mix (`watch?v=...&list=...`) downloads only that video unless this option is given. |
 | `--no-resume` | Do not resume partial downloads or skip previously downloaded items. |
 
 Files are saved in your Downloads folder. A playlist goes into a subfolder
-named after it, with each file numbered (`001 - Title.mp4`). A record of
-finished downloads (`.yt_archive.txt` in the Downloads folder) lets you rerun
-the same playlist to fetch only new videos.
+named after it, with each file numbered (`001 - Title.mp4`). Records of
+finished downloads in the Downloads folder (`.yt_archive.txt` for video,
+`.yt_archive_audio.txt` for audio) let you rerun the same playlist to fetch
+only new items. Video and audio are tracked separately, so you can still
+download the MP3 of a video you already have.
 
 ```bash
 atools youtube_downloader "https://youtu.be/VIDEO_ID"
@@ -1305,7 +1343,7 @@ Helps manage `.env` files, which usually hold secrets.
 
 | Action | Usage | Result |
 |---|---|---|
-| `generate` | `atools env_manager generate .env [--out FILE]` | Writes a template with the same keys and empty values. Default: `.env.example`. Comments are kept. |
+| `generate` | `atools env_manager generate .env [--out FILE]` | Writes a template with the same keys and empty values. Default: `.env.example`. Comments are kept, but commented-out assignments (`# KEY=value`) lose their value too. |
 | `scan` | `atools env_manager scan <folder>` | Lists `.env`, `*.env.local` and `*.env.development` files, skipping `node_modules`, `venv`, `.venv`, `env`, `.git` and `__pycache__`. |
 | `validate` | `atools env_manager validate .env --example .env.example` | Reports keys missing from `.env` and keys not present in the template. Exit code `1` if they differ. |
 
@@ -1367,15 +1405,15 @@ atools flac_check <file-or-folder> [options]
 | `-x`, `--exclude PATTERNS` | Patterns to skip, for example `"demos/*"`. |
 | `--export FILE` | Save a CSV report. |
 | `--spectrograms FOLDER` | Save a spectrum image per file, for visual review. |
-| `--no-md5` | Skip the full checksum verification. Much faster, but corruption is not detected. |
+| `--no-md5` | Skip the full decode of each file. Much faster, but two checks are lost: corruption, and 24-bit files that are really 16-bit padded with zeros. |
 | `--seconds N` | Seconds of audio analyzed per file. Default `30`. |
 | `--all` | Also list the files that passed. |
 
 | Verdict | Meaning |
 |---|---|
-| authentic | Full-range audio and the file's internal checksum matches. |
+| authentic | Full-range audio and the file's internal checksum matches. With `--no-md5` it only means full-range audio: the checksum and the bit depth were not checked. |
 | transcoded | Sharp frequency cutoff typical of a lossy encoder. It was an MP3 or similar. |
-| upscaled | The declared sample rate or bit depth is higher than the real content (for example, "24-bit/96 kHz" that is really 16-bit/44.1 kHz). |
+| upscaled | The declared sample rate or bit depth is higher than the real content (for example, "24-bit/96 kHz" that is really 16-bit/44.1 kHz). Bit depth is only checked without `--no-md5`. |
 | corrupt | The checksum stored in the file does not match its audio. This is proof, not an estimate. |
 | inconclusive | Not enough high-frequency content to decide. Common with quiet, old or sparse recordings. It is not an accusation. |
 | unreadable | Not a valid FLAC, or it could not be decoded. |
@@ -1386,8 +1424,8 @@ be indistinguishable; in that case the verdict is inconclusive rather than a
 guess. Use `--spectrograms` to inspect borderline cases.
 
 ```bash
-atools flac_check ~/Music --no-md5 --export flac_report.csv
-atools flac_check ~/Music/Album --spectrograms ./spectra --all
+atools flac_check ~/Music --no-md5 --export flac_report.csv   # quick first pass
+atools flac_check ~/Music/Album --spectrograms ./spectra --all  # full check
 ```
 
 Without `ffmpeg`, only headers are checked and the audio analysis is reported
@@ -1466,7 +1504,7 @@ atools similar_images ~/Pictures --apply
 | Transcription fails with a size error | OpenAI and Groq accept up to 25 MB. Compress the audio or use `--provider gemini`. |
 | A dry-run tool did nothing | That is expected. Add `--apply` once you are satisfied with the preview. |
 | A confirmation was skipped in a script | Unattended runs answer "no". Use the explicit switch (`--delete`, `--apply`) where the tool provides one. |
-| PDF to image fails | Install Poppler (`poppler-utils`). |
+| PDF to image fails | Install Poppler (`poppler-utils`). If the message mentions `pdf2image`, your installation predates it: update as described in [section 2.6](#26-updating). |
 | Office document converted without images | LibreOffice is not installed; install it for full-layout conversion. |
 | FLAC results are all inconclusive or skipped | Install `ffmpeg`. |
 | A YouTube download leaves separate audio and video files | Install `ffmpeg`, which merges the streams. |

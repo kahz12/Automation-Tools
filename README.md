@@ -13,9 +13,11 @@ scriptable command.
 
 - **Two interfaces.** `automation-tools` opens a keyboard-driven dashboard;
   `atools` runs any tool non-interactively for scripts, cron jobs and CI.
-- **Safe defaults.** Destructive operations run as a dry run until you pass
-  `--apply`. Image, PDF and encryption tools write new files instead of
-  modifying the originals.
+- **Safe defaults.** Operations that delete, rename or extract files run as a
+  dry run or ask for confirmation unless you pass an explicit flag such as
+  `--apply`. The Downloads organizer acts immediately, but every move can be
+  undone. Image, PDF and encryption tools write new files instead of modifying
+  the originals.
 - **Provider-agnostic AI.** Summarization, translation, OCR, transcription and
   README generation work with Gemini, OpenAI, Groq, Anthropic, Grok, Qwen,
   MiniMax or DeepSeek.
@@ -81,7 +83,8 @@ guide.
 ## Configuration
 
 AI tools read the key for the selected provider from the environment or from a
-`.env` file. Copy the template and fill in only the providers you use:
+`.env` file. Copy the template and fill in only the providers you use; empty
+entries are ignored:
 
 ```bash
 cp .env.example .env

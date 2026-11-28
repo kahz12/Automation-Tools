@@ -5,7 +5,7 @@ import os
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Vertical
-from textual.widgets import Input, Label, RadioButton, RadioSet, Switch
+from textual.widgets import Input, Label, RadioButton, RadioSet, Select, Switch
 
 
 from automation_tools.cli.screens.base import ToolScreen
@@ -22,8 +22,22 @@ class MonitorScreen(ToolScreen):
         yield Label("Action:", classes="field-label")
         with RadioSet(id="action"):
             yield RadioButton("⚡  Run a check right now", id="rb-now", value=True)
-            yield RadioButton("🔁  Start continuous monitoring (hourly)", id="rb-loop")
+            yield RadioButton("🔁  Start continuous monitoring", id="rb-loop")
+            yield RadioButton("📈  View price history", id="rb-history")
             yield RadioButton("📝  View configuration file path", id="rb-config")
+        with Vertical(id="sec-interval", classes="sub-section"):
+            yield Label("Check every (minutes):", classes="field-label")
+            yield Input(placeholder="60", id="interval")
+
+    def on_mount(self) -> None:
+        """Hides the sections that only apply to the other options."""
+        self.query_one("#sec-interval").display = False
+
+    @on(RadioSet.Changed, "#action")
+    def _action_changed(self, e: RadioSet.Changed) -> None:
+        self.query_one("#sec-interval").display = (
+            (e.pressed.id if e.pressed else "") == "rb-loop"
+        )
 
     async def action_do_run(self) -> None:
         """Runs the price monitor, or explains where to put its configuration."""
@@ -52,7 +66,12 @@ class MonitorScreen(ToolScreen):
 
             await self._run_tool(_show_config)
         elif action == "rb-loop":
-            await self._run_tool(monitor.run_continuous_monitor)
+            interval = self._int(self.query_one("#interval", Input), "Interval", 60, 1)
+            if interval is None:
+                return
+            await self._run_tool(monitor.run_continuous_monitor, interval_minutes=interval)
+        elif action == "rb-history":
+            await self._run_tool(monitor.mostrar_historial)
         else:
             await self._run_tool(monitor.run_price_monitor_job)
 
@@ -72,6 +91,9 @@ class YoutubeScreen(ToolScreen):
             yield RadioButton("🎵  Audio — MP3", id="rb-audio")
         yield Label("Download full playlist?", classes="field-label")
         yield Switch(id="playlist", value=False)
+        yield Label("Resume interrupted downloads and skip finished ones?",
+                    classes="field-label")
+        yield Switch(id="resume", value=True)
 
     async def action_do_run(self) -> None:
         """Validates the URL and downloads the video, audio or playlist."""
@@ -88,7 +110,8 @@ class YoutubeScreen(ToolScreen):
         mode = mode_map.get(self._rval(self.query_one("#mode", RadioSet)) or "rb-video", "video")
         playlist = self._bval(self.query_one("#playlist", Switch))
         await self._run_tool(youtube_downloader.run_youtube_downloader,
-                             url=clean_url, mode=mode, playlist=playlist)
+                             url=clean_url, mode=mode, playlist=playlist,
+                             resume=self._bval(self.query_one("#resume", Switch)))
 
 
 # ── Instagram Downloader ───────────────────────────────────────────────────
@@ -99,7 +122,7 @@ class InstagramScreen(ToolScreen):
     def compose_fields(self) -> ComposeResult:
         """Link or username, what to download, post limit and cookies file."""
         from automation_tools.core.config import get_env_var
-        from automation_tools.tools.instagram_downloader import COOKIES_ENV
+        from automation_tools.tools.instagram_downloader import BROWSERS, COOKIES_ENV
 
         yield Label("Post, reel, profile or stories link — or a @username:",
                     classes="field-label")
@@ -117,6 +140,12 @@ class InstagramScreen(ToolScreen):
         # Prefilled from INSTAGRAM_COOKIES; clearing it means no login.
         yield Input(value=get_env_var(COOKIES_ENV, "") or "",
                     placeholder="~/instagram_cookies.txt", id="cookies")
+        yield Label("Or read the login from a browser instead (computers only):",
+                    classes="field-label")
+        yield Select([("No browser", "")] + [(name.capitalize(), name) for name in BROWSERS],
+                     value="", allow_blank=False, id="browser")
+        yield Label("Output folder (optional):", classes="field-label")
+        yield Input(placeholder="default: Downloads/Instagram", id="out-dir")
 
     async def action_do_run(self) -> None:
         """Validates the link and downloads the requested media."""
@@ -138,14 +167,19 @@ class InstagramScreen(ToolScreen):
             if limit < 1:
                 self._err("The post limit must be a whole number of 1 or more.")
                 return
-        cookies = self._ival(self.query_one("#cookies", Input)) or None
-        if cookies and not os.path.isfile(os.path.expanduser(cookies)):
+        browser = str(self.query_one("#browser", Select).value) or None
+        # "Instead": the cookies field is prefilled from INSTAGRAM_COOKIES, and
+        # picking a browser should not quietly send both logins.
+        cookies = None if browser else (self._pval(self.query_one("#cookies", Input)) or None)
+        if cookies and not os.path.isfile(cookies):
             self._err(f"Cookies file not found: {cookies}")
             return
         media_map = {"rb-all": "all", "rb-images": "images", "rb-videos": "videos"}
         media = media_map.get(self._rval(self.query_one("#media", RadioSet)) or "rb-all", "all")
         await self._run_tool(instagram_downloader.run_instagram_downloader,
-                             url=url, media=media, limit=limit, cookies=cookies)
+                             url=url, media=media, limit=limit, cookies=cookies,
+                             browser=browser,
+                             output_dir=self._pval(self.query_one("#out-dir", Input)) or None)
 
 
 # ── 15. Web Clipper ────────────────────────────────────────────────────────
@@ -169,6 +203,8 @@ class WebClipperScreen(ToolScreen):
         with Vertical(id="sec-out", classes="sub-section"):
             yield Label("Output path (leave empty for auto-name):", classes="field-label")
             yield Input(placeholder="article.md", id="out-path")
+        yield Label("Network timeout (seconds):", classes="field-label")
+        yield Input(placeholder="20", id="timeout")
 
     @on(RadioSet.Changed, "#fmt")
     def _fmt_changed(self, e: RadioSet.Changed) -> None:
@@ -190,11 +226,16 @@ class WebClipperScreen(ToolScreen):
         fmt = "markdown" if (self._rval(self.query_one("#fmt", RadioSet)) or "rb-md") == "rb-md" else "text"
         include_images = self._bval(self.query_one("#images", Switch))
         save = self._bval(self.query_one("#save", Switch))
-        out_path = self._ival(self.query_one("#out-path", Input)) or None
+        timeout = self._int(self.query_one("#timeout", Input), "Timeout", 20, 1)
+        if timeout is None:
+            return
+        # The path field only hides when saving is switched off; a path typed
+        # before that still made the tool write the file.
+        out_path = (self._pval(self.query_one("#out-path", Input)) or None) if save else None
         await self._run_tool(
             web_clipper.run_web_clipper,
             url=url, out_path=out_path, fmt=fmt,
-            include_images=include_images, save=save,
+            include_images=include_images, save=save, timeout=timeout,
         )
 
 

@@ -275,3 +275,47 @@ def test_read_docx_rejects_xml_entity_expansion(tmp_path):
         pb.read_docx(str(src))
     assert pb.run_pdf_builder("document", [str(src)], use_libreoffice=False) is False
 
+
+
+# ── never replaces an existing PDF unasked ─────────────────────────────────
+def _note(tmp_path):
+    src = tmp_path / "report.md"
+    src.write_text("# Report\n\nbody\n", encoding="utf-8")
+    return src
+
+
+def test_an_existing_pdf_is_kept_when_nobody_confirms(tmp_path, monkeypatch):
+    """report.docx -> report.pdf used to replace a signed report.pdf silently."""
+    src = _note(tmp_path)
+    signed = tmp_path / "report.pdf"
+    signed.write_bytes(b"%PDF-signed")
+    asked = []
+    monkeypatch.setattr(pb.prompt, "confirm",
+                        lambda message, default=False: asked.append(message) or False)
+
+    assert pb.run_pdf_builder("document", [str(src)], use_libreoffice=False) is False
+
+    assert asked
+    assert signed.read_bytes() == b"%PDF-signed"
+
+
+def test_an_existing_pdf_is_replaced_when_confirmed(tmp_path, monkeypatch):
+    src = _note(tmp_path)
+    old = tmp_path / "report.pdf"
+    old.write_bytes(b"%PDF-old")
+    monkeypatch.setattr(pb.prompt, "confirm", lambda message, default=False: True)
+
+    assert pb.run_pdf_builder("document", [str(src)], use_libreoffice=False) is True
+
+    assert old.read_bytes() != b"%PDF-old"
+
+
+def test_merge_refuses_to_write_over_one_of_its_inputs(tmp_path, make_image):
+    first = tmp_path / "first.pdf"
+    assert pb.run_pdf_builder("images", [make_image(tmp_path / "a.png")], output=str(first))
+    before = first.read_bytes()
+
+    assert pb.run_pdf_builder("merge", [str(first), str(_note(tmp_path))],
+                              output=str(first), use_libreoffice=False) is False
+
+    assert first.read_bytes() == before

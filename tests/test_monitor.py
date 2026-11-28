@@ -45,7 +45,67 @@ def test_detect_stock():
     assert monitor.detect_stock(out, 10.0) is False
     ok = BeautifulSoup("<p>En venta</p>", "html.parser")
     assert monitor.detect_stock(ok, 10.0) is True
-    assert monitor.detect_stock(ok, None) is False
+    # No price and no out-of-stock wording: the scraper missed, nothing is known.
+    assert monitor.detect_stock(ok, None) is None
+
+
+class _Response:
+    def __init__(self, status, content=b""):
+        self.status_code = status
+        self.content = content
+
+
+ML_PRODUCT = {"name": "Keyboard", "url": "https://articulo.mercadolibre.com.co/MCO-123456-keyboard"}
+
+
+def _offline_check(monkeypatch, tmp_path, page, api_price=None):
+    """check_price with the network replaced; returns the notification titles sent."""
+    monkeypatch.setattr(monitor, "DB_FILE", str(tmp_path / "prices.db"))
+    monitor.init_db()
+    monkeypatch.setattr(monitor, "_throttle", lambda url: None)
+    monkeypatch.setattr(monitor.requests, "get", lambda *a, **k: page)
+    monkeypatch.setattr(monitor, "check_mercadolibre_api", lambda item_id, token: api_price)
+    sent = []
+    monkeypatch.setattr(monitor, "send_notification",
+                        lambda title, message, settings: sent.append(title))
+    return sent
+
+
+def test_a_price_the_scraper_misses_is_not_an_out_of_stock_alert(monkeypatch, tmp_path):
+    sent = _offline_check(monkeypatch, tmp_path, _Response(200, b"<p>A redesigned page</p>"))
+    monitor.save_stock(ML_PRODUCT["url"], True)
+
+    monitor.check_price(ML_PRODUCT, SETTINGS)
+
+    assert sent == []
+    assert monitor.get_last_stock(ML_PRODUCT["url"]) is True
+
+
+def test_out_of_stock_wording_still_alerts(monkeypatch, tmp_path):
+    sent = _offline_check(monkeypatch, tmp_path, _Response(200, b"<p>Producto agotado</p>"))
+    monitor.save_stock(ML_PRODUCT["url"], True)
+
+    monitor.check_price(ML_PRODUCT, SETTINGS)
+
+    assert len(sent) == 1
+    assert monitor.get_last_stock(ML_PRODUCT["url"]) is False
+
+
+def test_the_ml_token_still_gets_the_price_when_the_page_is_blocked(monkeypatch, tmp_path):
+    _offline_check(monkeypatch, tmp_path, _Response(403), api_price=75490.0)
+
+    monitor.check_price(ML_PRODUCT, dict(SETTINGS, ml_access_token="token"))
+
+    assert monitor.obtener_ultimo_precio(ML_PRODUCT["url"]) == 75490.0
+    assert monitor.get_last_stock(ML_PRODUCT["url"]) is None, "stock unknown without the page"
+
+
+def test_a_blocked_page_without_a_token_records_nothing(monkeypatch, tmp_path):
+    _offline_check(monkeypatch, tmp_path, _Response(403), api_price=75490.0)
+
+    monitor.check_price(ML_PRODUCT, SETTINGS)
+
+    assert monitor.obtener_ultimo_precio(ML_PRODUCT["url"]) is None
 
 
 def test_database_roundtrip(monkeypatch, tmp_path):

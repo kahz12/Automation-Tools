@@ -561,7 +561,7 @@ def test_screen_runs_the_tool_with_the_form_values(monkeypatch, tmp_path):
     kwargs, error, _ = _drive_screen(monkeypatch, fill)
     assert error == ""
     assert kwargs == {"url": "@someone", "media": "images", "limit": 5,
-                      "cookies": str(cookies)}
+                      "cookies": str(cookies), "browser": None, "output_dir": None}
 
 
 def test_screen_prefills_cookies_from_the_environment(monkeypatch):

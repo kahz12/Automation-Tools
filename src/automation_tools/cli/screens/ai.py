@@ -42,7 +42,7 @@ class SummarizerScreen(ProviderFieldMixin, ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and summarizes the PDF or TXT file."""
         from automation_tools.tools import summarizer
-        filepath = self._ival(self.query_one("#filepath", Input))
+        filepath = self._pval(self.query_one("#filepath", Input))
         if not filepath:
             self._err("File path is required.")
             return
@@ -50,11 +50,11 @@ class SummarizerScreen(ProviderFieldMixin, ToolScreen):
         save = self._bval(self.query_one("#save", Switch))
         out_path = None
         if save:
-            raw = self._ival(self.query_one("#out-path", Input))
+            raw = self._pval(self.query_one("#out-path", Input))
             out_path = raw or (os.path.splitext(filepath)[0] + "_summary.txt")
         await self._run_tool(summarizer.run_summarizer, filepath=filepath,
                              api_key=api_key, out_path=out_path,
-                             provider=provider_name)
+                             provider=provider_name, model=self._model_value())
 
 
 # ── 6. File Translator ─────────────────────────────────────────────────────
@@ -81,11 +81,19 @@ class TranslatorScreen(ProviderFieldMixin, ToolScreen):
         yield from self.compose_provider_fields()
         yield Label("Save translation to file?", classes="field-label")
         yield Switch(id="save", value=False)
+        with Vertical(id="sec-outpath", classes="sub-section"):
+            yield Label("Output path (leave empty for auto):", classes="field-label")
+            yield Input(placeholder="default: <name>_<language>.<ext>", id="out-path")
 
     def on_mount(self) -> None:
         """Shows the API key field for the provider selected by default."""
         self.refresh_provider_key_field(str(self.query_one("#provider", Select).value))
         self.query_one("#sec-other").display = False
+        self.query_one("#sec-outpath").display = False
+
+    @on(Switch.Changed, "#save")
+    def _save_changed(self, e: Switch.Changed) -> None:
+        self.query_one("#sec-outpath").display = e.value
 
     @on(RadioSet.Changed, "#lang")
     def _lang_changed(self, e: RadioSet.Changed) -> None:
@@ -96,7 +104,7 @@ class TranslatorScreen(ProviderFieldMixin, ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and translates the file into the chosen language."""
         from automation_tools.tools import translator
-        filepath = self._ival(self.query_one("#filepath", Input))
+        filepath = self._pval(self.query_one("#filepath", Input))
         if not filepath:
             self._err("File path is required.")
             return
@@ -117,10 +125,10 @@ class TranslatorScreen(ProviderFieldMixin, ToolScreen):
         out_path = None
         if save:
             base, ext = os.path.splitext(filepath)
-            out_path = f"{base}_{lang}{ext}"
+            out_path = self._pval(self.query_one("#out-path", Input)) or f"{base}_{lang}{ext}"
         await self._run_tool(translator.run_translator, filepath=filepath,
                              target_lang=lang, api_key=api_key, out_path=out_path,
-                             provider=provider_name)
+                             provider=provider_name, model=self._model_value())
 
 
 # ── 9. README Generator ────────────────────────────────────────────────────
@@ -134,6 +142,8 @@ class ReadmeScreen(ProviderFieldMixin, ToolScreen):
         yield Label("Project directory:", classes="field-label")
         yield Input(placeholder="/path/to/project", id="dir")
         yield from self.compose_provider_fields()
+        yield Label("Output file (optional):", classes="field-label")
+        yield Input(placeholder="default: README_generado.md in the current folder", id="out-path")
 
     def on_mount(self) -> None:
         """Shows the API key field for the provider selected by default."""
@@ -142,14 +152,18 @@ class ReadmeScreen(ProviderFieldMixin, ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the directory and drafts a README for the project."""
         from automation_tools.tools import readme_generator
-        directory = self._ival(self.query_one("#dir", Input))
+        directory = self._pval(self.query_one("#dir", Input))
         if not directory:
             self._err("Project directory is required.")
             return
         provider_name, api_key = self._provider_values()
+        kwargs = {}
+        out_path = self._pval(self.query_one("#out-path", Input))
+        if out_path:  # otherwise the tool's own default name
+            kwargs["out_path"] = out_path
         await self._run_tool(readme_generator.run_readme_generator,
                              directory=directory, api_key=api_key,
-                             provider=provider_name)
+                             provider=provider_name, model=self._model_value(), **kwargs)
 
 
 # ── 19. Image OCR ──────────────────────────────────────────────────────────
@@ -179,7 +193,7 @@ class OcrScreen(ProviderFieldMixin, ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and transcribes the image or folder of images."""
         from automation_tools.tools import ocr
-        path = self._ival(self.query_one("#path", Input))
+        path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("An image file or folder is required.")
             return
@@ -188,11 +202,12 @@ class OcrScreen(ProviderFieldMixin, ToolScreen):
             ocr.run_ocr,
             path=path,
             api_key=api_key,
-            out_path=self._ival(self.query_one("#out-path", Input)) or None,
+            out_path=self._pval(self.query_one("#out-path", Input)) or None,
             markdown=self._bval(self.query_one("#markdown", Switch)),
             language=self._ival(self.query_one("#language", Input)) or None,
             recursive=self._bval(self.query_one("#recursive", Switch)),
             provider=provider_name,
+            model=self._model_value(),
         )
 
 
@@ -222,15 +237,15 @@ class TranscriberScreen(ProviderFieldMixin, ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and transcribes the audio or video file."""
         from automation_tools.tools import transcriber
-        filepath = self._ival(self.query_one("#filepath", Input))
+        filepath = self._pval(self.query_one("#filepath", Input))
         if not filepath:
             self._err("File path is required.")
             return
         mode = "srt" if self._rval(self.query_one("#mode", RadioSet)) == "rb-srt" else "txt"
         provider_name, api_key = self._provider_values()
-        out_path = self._ival(self.query_one("#out-path", Input)) or None
+        out_path = self._pval(self.query_one("#out-path", Input)) or None
 
         await self._run_tool(transcriber.run_transcriber, filepath=filepath,
                              mode=mode, api_key=api_key, out_path=out_path,
-                             provider=provider_name)
+                             provider=provider_name, model=self._model_value())
 

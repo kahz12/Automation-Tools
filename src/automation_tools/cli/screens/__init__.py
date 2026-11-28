@@ -5,7 +5,7 @@ splitting the module changed nothing outside this package.
 """
 from automation_tools.cli.screens.base import (
     ConfirmModal, ExecutionScreen, ProviderFieldMixin, ToolScreen,
-    tui_confirm, tui_progress,
+    tui_confirm,
 )
 from automation_tools.cli.screens.files import ArchiverScreen, CleanerScreen, DuplicatesScreen, LogAnalyzerScreen, OrganizerScreen, RenamerScreen, SimilarImagesScreen
 from automation_tools.cli.screens.conversion import ConverterScreen, ImageProcessorScreen, PdfConverterScreen, PdfToolkitScreen
@@ -52,7 +52,6 @@ __all__ = [
     "ExecutionScreen",
     "ConfirmModal",
     "tui_confirm",
-    "tui_progress",
     "ArchiverScreen",
     "CleanerScreen",
     "ConverterScreen",

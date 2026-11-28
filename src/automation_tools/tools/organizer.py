@@ -18,7 +18,7 @@ CATEGORIES = {
     'Videos': ['.mp4', '.mov', '.avi', '.mkv', '.flv', '.wmv'],  # Videos
     'Audio': ['.mp3', '.wav', '.aac', '.flac', '.ogg'],  # Audio
     'Comprimidos': ['.zip', '.rar', '.7z', '.tar', '.gz'],  # Compressed/Archives
-    'Ejecutables': ['.exe', '.dmg', '.app', '.deb', '.rpm', '.AppImage', '.apk'],  # Executables
+    'Ejecutables': ['.exe', '.dmg', '.app', '.deb', '.rpm', '.appimage', '.apk'],  # Executables (lowercase: lookups lowercase the extension)
     'Programación': ['.py', '.js', '.html', '.css', '.json', '.xml', '.java', '.c', '.cpp', '.ts', '.go', '.rs', '.md'],  # Code/Dev
     'Otros': []  # Others
 }

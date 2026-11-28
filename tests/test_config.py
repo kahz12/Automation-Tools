@@ -152,6 +152,17 @@ def test_dotenv_in_the_data_directory_fills_what_the_project_lacks(tmp_path, mon
     assert os.environ["AT_DOTENV_OTHER"] == "from-data"
 
 
+def test_a_blank_dotenv_entry_does_not_hide_a_key_in_a_later_file(tmp_path, monkeypatch, data_dir):
+    """A copy of .env.example (every key blank) must not mask the real key."""
+    _clean(monkeypatch, "AT_DOTENV_PROBE")
+    (tmp_path / ".env").write_text("AT_DOTENV_PROBE=\n", encoding="utf-8")
+    (data_dir / ".env").write_text("AT_DOTENV_PROBE=from-data\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    config.load_environment()
+    assert os.environ["AT_DOTENV_PROBE"] == "from-data"
+
+
 def test_dotenv_does_not_override_a_variable_already_set(tmp_path, monkeypatch, data_dir):
     monkeypatch.setenv("AT_DOTENV_PROBE", "from-shell")
     (tmp_path / ".env").write_text("AT_DOTENV_PROBE=from-cwd\n", encoding="utf-8")

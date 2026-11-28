@@ -1,5 +1,5 @@
 from contextlib import suppress
-from automation_tools.core import cancel
+from automation_tools.core import cancel, prompt
 from automation_tools.core.cli import ArgumentParser
 import csv
 import os
@@ -712,6 +712,26 @@ def collect_inputs(raw: List[str], only: Optional[set] = None) -> List[str]:
     return files
 
 
+def _may_write(out: str, sources: List[str]) -> bool:
+    """Whether `out` can be written: never over an input, and only with consent over anything else.
+
+    Default outputs are named after their source (report.docx -> report.pdf),
+    and that name is often taken by a PDF somebody keeps, a signed copy say.
+    It used to be replaced without a word. With nobody to answer, the answer
+    is no.
+    """
+    target = os.path.abspath(out)
+    if any(os.path.abspath(src) == target for src in sources):
+        print_error("The output would overwrite one of the input files.")
+        return False
+    if not os.path.exists(out):
+        return True
+    if prompt.confirm(f"'{out}' already exists. Overwrite it?", default=False):
+        return True
+    print_warning("Cancelled: nothing was written.")
+    return False
+
+
 def _default_output(sources: List[str], suffix: str) -> str:
     base = os.path.splitext(os.path.abspath(sources[0]).rstrip(os.sep))[0]
     if os.path.isdir(sources[0]):
@@ -734,8 +754,7 @@ def _build_document(inputs: List[str], output: Optional[str], *, use_libreoffice
         )
     src = files[0]
     out = output or (os.path.splitext(src)[0] + ".pdf")
-    if os.path.abspath(out) == os.path.abspath(src):
-        print_error("The output would overwrite the source file.")
+    if not _may_write(out, [src]):
         return False
     print_step(f"Converting '{os.path.basename(src)}' → {out}")
     if not document_to_pdf(src, out, use_libreoffice=use_libreoffice, page_size=page_size):
@@ -752,6 +771,8 @@ def _build_images(inputs: List[str], output: Optional[str], *, use_libreoffice: 
         print_error(f"No images found ({', '.join(sorted(IMAGE_EXTS))}).")
         return False
     out = output or _default_output(inputs, "_images")
+    if not _may_write(out, files):
+        return False
     print_step(f"Building a PDF from {len(files)} image(s) → {out}")
     if not images_to_pdf(files, out, page_size=page_size, fit_to_page=fit_to_page):
         return False
@@ -767,6 +788,8 @@ def _build_merge(inputs: List[str], output: Optional[str], *, use_libreoffice: b
         print_error("Merging needs at least two files.")
         return False
     out = output or _default_output(inputs, "_merged")
+    if not _may_write(out, files):
+        return False
     print_step(f"Merging {len(files)} file(s) → {out}")
     if not merge_to_pdf(files, out, use_libreoffice=use_libreoffice, page_size=page_size):
         return False

@@ -48,6 +48,8 @@ dependencies = [
     # 13.0 fixes heap overflows in the TIFF, JPEG and FlashPix decoders
     # (CVE-2026-112393 and others) that 12.x never received.
     "Pillow>=13,<14",
+    # converter --from-pdf. Still needs the Poppler binaries at run time.
+    "pdf2image>=1.16,<2",
     "yt-dlp>=2024.1",
     # Instagram profiles, stories and highlights (instagram_downloader).
     "gallery-dl>=1.30,<2",

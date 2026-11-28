@@ -6,7 +6,7 @@ from typing import Dict, Any, List, Optional
 
 try:
     # python-dotenv is optional; without it, .env files are simply ignored.
-    from dotenv import load_dotenv
+    from dotenv import dotenv_values
     HAS_DOTENV = True
 except ImportError:
     HAS_DOTENV = False
@@ -21,10 +21,16 @@ def load_environment() -> None:
     command runs, so an installed copy never found one. Variables that are
     already set win, and so do files earlier in the list: a project's own
     unrelated .env does not hide the keys kept in the data directory.
+
+    A blank `KEY=` line counts as not set. `.env.example` lists every provider
+    with an empty value, so a copy of it in the working directory would
+    otherwise pin each key to "" and hide the real one in the data directory.
     """
     if HAS_DOTENV:
         for candidate in config_search_paths(".env"):
-            load_dotenv(candidate)
+            for key, value in dotenv_values(candidate).items():
+                if value and key not in os.environ:
+                    os.environ[key] = value
 
 def get_env_var(key: str, default: Optional[str] = None) -> Optional[str]:
     """Reads an environment variable, or `default` when it is not set."""

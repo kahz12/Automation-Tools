@@ -10,6 +10,14 @@ def test_get_target_category():
     assert organizer.get_target_category("mystery.xyz") == "Otros"
 
 
+def test_every_category_extension_is_reachable():
+    """Lookups lowercase the extension, so a mixed-case entry never matches."""
+    assert organizer.get_target_category("Tool-x86_64.AppImage") == "Ejecutables"
+    for category, extensions in organizer.CATEGORIES.items():
+        for ext in extensions:
+            assert ext == ext.lower(), f"{category}: {ext} can never match"
+
+
 def test_resolve_collision(tmp_path):
     dst = tmp_path / "f.txt"
     # No collision -> returned as-is.

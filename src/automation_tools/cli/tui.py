@@ -310,6 +310,17 @@ Footer {
         Binding("escape", "handle_escape", "Quit", show=False),
     ]
 
+    # The home screen's keys. Bound on the app, they also fired on top of a
+    # tool: "q" with a switch, radio list or button focused closed everything,
+    # in the middle of a run too, and the footer advertised them there.
+    _HOME_ONLY_ACTIONS = frozenset({"quit_app", "focus_search", "handle_escape"})
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> Optional[bool]:
+        """Keeps the home-screen bindings to the home screen."""
+        if action in self._HOME_ONLY_ACTIONS and len(self.screen_stack) > 1:
+            return False
+        return True
+
     def __init__(self, menu_entries: list, history: list,
                  record_use: Optional[Callable] = None) -> None:
         super().__init__()
