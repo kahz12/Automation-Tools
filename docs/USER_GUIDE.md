@@ -286,8 +286,8 @@ The file has two sections:
 {
     "settings": {
         "currency_code": "COP",
-        "decimal_separator": ".",
-        "thousands_separator": ",",
+        "decimal_separator": ",",
+        "thousands_separator": ".",
         "telegram_token": "",
         "telegram_chat_id": "",
         "ml_access_token": ""
@@ -308,11 +308,11 @@ The file has two sections:
 | Field | Meaning |
 |---|---|
 | `currency_code` | Currency label shown in the terminal and in notifications, for example `"COP"`, `"USD"`, `"EUR"`. |
-| `decimal_separator` | The single character the store uses before decimals: `"."` or `","`. |
-| `thousands_separator` | The single character the store uses between thousands: `","` or `"."`. |
+| `decimal_separator` | The single character that separates decimals in the price the store displays: `"."` or `","`. MercadoLibre Colombia shows `$ 446.900`, so for COP it is `","`. |
+| `thousands_separator` | The single character that separates thousands in the displayed price: `","` or `"."`. For COP on MercadoLibre it is `"."`. |
 | `telegram_token` | Token of your Telegram bot. Leave empty to disable Telegram notifications. |
 | `telegram_chat_id` | Your Telegram chat ID. |
-| `ml_access_token` | Optional MercadoLibre API token. When present, prices are read from the official API first, which keeps working when the store blocks automated page requests. |
+| `ml_access_token` | MercadoLibre API token. Recommended: from many connections MercadoLibre answers automated page requests with an account-verification page, and without a token no price can be read. When present, prices are read from the official API first. |
 
 **`products`**
 
@@ -337,7 +337,7 @@ failed reading never produces a false alert.
 3. Find your new bot by its username and send it `/start` once. A bot cannot
    message you until you have done this.
 
-**Getting a MercadoLibre token (optional)**
+**Getting a MercadoLibre token (recommended)**
 
 1. Sign in at [developers.mercadolibre.com](https://developers.mercadolibre.com).
 2. Create an application (any name).
@@ -1509,6 +1509,7 @@ atools similar_images ~/Pictures --apply
 | FLAC results are all inconclusive or skipped | Install `ffmpeg`. |
 | A YouTube download leaves separate audio and video files | Install `ffmpeg`, which merges the streams. |
 | Instagram stories or private profiles fail | Provide a session with `--cookies` or `--browser`. Re-export the cookies if the session expired. |
+| "MercadoLibre asked for an account verification" | MercadoLibre blocks automated page requests from your connection. Configure `ml_access_token` ([section 3.4](#34-price-monitor)). If it is already set, check that it is valid and has not expired. |
 | Price not detected | Use a clean product URL without tracking parameters. For MercadoLibre, configure `ml_access_token`. Store page changes can break scraping. |
 | No Telegram messages | Confirm the token and chat ID, and that you sent `/start` to your bot. |
 | Text looks misaligned or colors are wrong | Use a terminal with Unicode and 256-color support and widen the window. The dashboard switches to a compact header below 72 columns. |

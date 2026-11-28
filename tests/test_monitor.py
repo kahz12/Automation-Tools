@@ -35,6 +35,32 @@ def test_check_mercadolibre_meta_price():
     assert monitor.check_mercadolibre("https://x", soup, SETTINGS) == 1234.5
 
 
+COP = {"decimal_separator": ",", "thousands_separator": ".", "currency_code": "COP"}
+
+
+@pytest.mark.parametrize("html", [
+    '<meta itemprop="price" content="446900">',
+    '<meta itemprop="price" content="446900.00">',
+    '<span class="andes-money-amount__fraction">446.900</span>',
+])
+def test_a_cop_price_reads_right_from_every_source(html):
+    """MercadoLibre Colombia shows "$ 446.900".
+
+    With one pair of separators for both sources, either the displayed amount
+    came out as 446.9 (a false "target reached") or a decimal schema price as
+    44690000. The schema price no longer depends on the display separators.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    assert monitor.check_mercadolibre("https://x", soup, COP) == 446900.0
+
+
+def test_a_malformed_schema_price_falls_back_to_the_displayed_one():
+    soup = BeautifulSoup(
+        '<meta itemprop="price" content="">'
+        '<span class="andes-money-amount__fraction">446.900</span>', "html.parser")
+    assert monitor.check_mercadolibre("https://x", soup, COP) == 446900.0
+
+
 def test_check_amazon_selector():
     soup = BeautifulSoup('<span class="a-price-whole">99</span>', "html.parser")
     assert monitor.check_amazon(soup, SETTINGS) == 99.0
@@ -50,9 +76,10 @@ def test_detect_stock():
 
 
 class _Response:
-    def __init__(self, status, content=b""):
+    def __init__(self, status, content=b"", url="https://articulo.mercadolibre.com.co/MCO-123456"):
         self.status_code = status
         self.content = content
+        self.url = url  # where the redirects ended
 
 
 ML_PRODUCT = {"name": "Keyboard", "url": "https://articulo.mercadolibre.com.co/MCO-123456-keyboard"}
@@ -251,3 +278,56 @@ def test_a_round_of_checks_stops_between_products(monkeypatch, tmp_path):
     with cancel.scope(event), pytest.raises(cancel.Cancelled):
         monitor.run_price_monitor_job()
     assert seen == ["first"]
+
+
+VERIFICATION = _Response(
+    200, b"<p>Verifica tu cuenta</p>",
+    url="https://www.mercadolibre.com.co/gz/account-verification?go=https%3A%2F%2Farticulo",
+)
+
+
+def _said(capsys):
+    return " ".join(capsys.readouterr().out.split())
+
+
+def test_the_verification_page_is_explained_and_changes_nothing(monkeypatch, tmp_path, capsys):
+    """It arrives as a 200, so it used to end in a bare "Price not detected"."""
+    sent = _offline_check(monkeypatch, tmp_path, VERIFICATION)
+    monitor.save_stock(ML_PRODUCT["url"], True)
+
+    monitor.check_price(ML_PRODUCT, SETTINGS)
+
+    said = _said(capsys)
+    assert "account verification" in said
+    assert "Set ml_access_token" in said
+    assert "Price not detected" not in said
+    assert sent == []
+    assert monitor.get_last_stock(ML_PRODUCT["url"]) is True
+    assert monitor.obtener_ultimo_precio(ML_PRODUCT["url"]) is None
+
+
+def test_a_token_that_gets_no_price_is_named_as_the_suspect(monkeypatch, tmp_path, capsys):
+    _offline_check(monkeypatch, tmp_path, VERIFICATION, api_price=None)
+
+    monitor.check_price(ML_PRODUCT, dict(SETTINGS, ml_access_token="expired"))
+
+    assert "check that ml_access_token" in _said(capsys)
+
+
+def test_the_verification_page_does_not_matter_when_the_api_answers(monkeypatch, tmp_path, capsys):
+    _offline_check(monkeypatch, tmp_path, VERIFICATION, api_price=446900.0)
+
+    monitor.check_price(ML_PRODUCT, dict(SETTINGS, ml_access_token="token"))
+
+    assert monitor.obtener_ultimo_precio(ML_PRODUCT["url"]) == 446900.0
+    assert "account verification" not in _said(capsys)
+
+
+def test_a_refusal_from_another_store_is_still_a_plain_http_error(monkeypatch, tmp_path, capsys):
+    _offline_check(monkeypatch, tmp_path, _Response(403, url="https://www.amazon.com/dp/B000"))
+
+    monitor.check_price({"name": "Book", "url": "https://www.amazon.com/dp/B000"}, SETTINGS)
+
+    said = _said(capsys)
+    assert "HTTP 403" in said
+    assert "ml_access_token" not in said

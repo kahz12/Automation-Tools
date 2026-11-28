@@ -299,8 +299,8 @@ El archivo tiene dos secciones:
 {
     "settings": {
         "currency_code": "COP",
-        "decimal_separator": ".",
-        "thousands_separator": ",",
+        "decimal_separator": ",",
+        "thousands_separator": ".",
         "telegram_token": "",
         "telegram_chat_id": "",
         "ml_access_token": ""
@@ -321,11 +321,11 @@ El archivo tiene dos secciones:
 | Campo | Significado |
 |---|---|
 | `currency_code` | Etiqueta de moneda que aparece en la terminal y en las notificaciones, por ejemplo `"COP"`, `"USD"`, `"EUR"`. |
-| `decimal_separator` | El carácter que usa la tienda antes de los decimales: `"."` o `","`. Solo un carácter, nunca un precio. |
-| `thousands_separator` | El carácter que usa la tienda entre los miles: `","` o `"."`. |
+| `decimal_separator` | El carácter que separa los decimales en el precio que muestra la tienda: `"."` o `","`. MercadoLibre Colombia muestra `$ 446.900`, así que para COP es `","`. Solo un carácter, nunca un precio. |
+| `thousands_separator` | El carácter que separa los miles en el precio mostrado: `","` o `"."`. Para COP en MercadoLibre es `"."`. |
 | `telegram_token` | Token de tu bot de Telegram. Déjalo vacío para desactivar las notificaciones por Telegram. |
 | `telegram_chat_id` | Tu identificador de chat de Telegram. |
-| `ml_access_token` | Token opcional de la API de MercadoLibre. Si está presente, los precios se consultan primero en la API oficial, que sigue funcionando cuando la tienda bloquea las peticiones automáticas a la página. |
+| `ml_access_token` | Token de la API de MercadoLibre. Recomendado: desde muchas conexiones MercadoLibre responde a las peticiones automáticas con una página de verificación de cuenta, y sin token no se puede leer ningún precio. Si está presente, los precios se consultan primero en la API oficial. |
 
 **`products`**
 
@@ -351,7 +351,7 @@ cambia, de modo que una lectura fallida nunca genera una alerta falsa.
 3. Busca tu nuevo bot por su nombre de usuario y envíale `/start` una vez. Un
    bot no puede escribirte hasta que hayas hecho esto.
 
-**Obtener un token de MercadoLibre (opcional)**
+**Obtener un token de MercadoLibre (recomendado)**
 
 1. Inicia sesión en
    [developers.mercadolibre.com](https://developers.mercadolibre.com).
@@ -1555,6 +1555,7 @@ atools similar_images ~/Imágenes --apply
 | Todos los resultados FLAC son inconclusive u omitidos | Instala `ffmpeg`. |
 | Una descarga de YouTube deja el audio y el vídeo por separado | Instala `ffmpeg`, que une las pistas. |
 | Fallan las historias o los perfiles privados de Instagram | Proporciona una sesión con `--cookies` o `--browser`. Vuelve a exportar las cookies si la sesión caducó. |
+| "MercadoLibre asked for an account verification" | MercadoLibre bloquea las peticiones automáticas desde tu conexión. Configura `ml_access_token` ([sección 3.4](#34-monitor-de-precios)). Si ya está configurado, comprueba que sea válido y no haya caducado. |
 | No se detecta el precio | Usa una URL de producto limpia, sin parámetros de seguimiento. Para MercadoLibre, configura `ml_access_token`. Los cambios en la página de la tienda pueden romper la extracción. |
 | No llegan mensajes de Telegram | Confirma el token y el identificador de chat, y que enviaste `/start` a tu bot. |
 | El texto se ve desalineado o los colores son incorrectos | Usa una terminal con soporte de Unicode y 256 colores y amplía la ventana. Por debajo de 72 columnas el panel usa una cabecera compacta. |

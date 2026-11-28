@@ -7,7 +7,7 @@ from automation_tools.core import cancel
 from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Optional, Dict, Any, Iterator, List, Tuple
+from typing import Optional, Dict, Any, Iterator
 from urllib.parse import urlparse
 
 import requests
@@ -266,19 +266,34 @@ def check_mercadolibre(url: str, soup: BeautifulSoup, settings: Dict[str, Any], 
             logger.info(f"ML price via API: {price}")
             return price
 
-    selectors: List[Tuple[str, Dict[str, Any], str]] = [
-        ("meta", {"itemprop": "price"}, "content"),
-        ("span", {"class": "andes-money-amount__fraction"}, "text"),
-        ("span", {"class": "price-tag-fraction"}, "text"),
-    ]
-    for tag, attrs, prop in selectors:
-        el = soup.find(tag, attrs)
+    # The schema.org price is machine-readable: digits with '.' for decimals
+    # and no thousands separator, whatever the page shows. Reading it with the
+    # display separators made one of the two sources wrong for any currency
+    # that writes thousands with '.': COP shows "$ 446.900", and settings that
+    # read that correctly turned a content="446900.00" into 44690000.
+    meta = soup.find("meta", {"itemprop": "price"})
+    if meta is not None:
+        price = _schema_price(str(meta.get("content") or ""))
+        if price:
+            return price
+
+    # Displayed amounts, written the way the store's country writes numbers.
+    for css_class in ("andes-money-amount__fraction", "price-tag-fraction"):
+        el = soup.find("span", {"class": css_class})
         if el:
-            val = el.get("content") if prop == "content" else el.text
-            price = clean_price(str(val), settings)
+            price = clean_price(el.text, settings)
             if price:
                 return price
     return None
+
+
+def _schema_price(raw: str) -> Optional[float]:
+    """A schema.org price ("446900", "1234.50"), or None if it is not one."""
+    try:
+        value = float(raw.strip())
+    except ValueError:
+        return None
+    return value if value > 0 else None
 
 
 def check_amazon(soup: BeautifulSoup, settings: Dict[str, Any]) -> Optional[float]:
@@ -387,6 +402,37 @@ def evaluar_stock(product: Dict[str, Any], disponible: bool, settings: Dict[str,
         save_stock(url, disponible)
 
 
+# Where MercadoLibre sends automated requests it will not serve. The answer is
+# a 200 that is not the product, so only its address gives it away; without
+# this check the monitor said "Price not detected" and nothing more.
+_ML_VERIFICATION_PATH = "/gz/account-verification"
+
+
+def _ml_block_reason(url: str, response: Any) -> Optional[str]:
+    """Why MercadoLibre refused to show the product, or None if it did not."""
+    if "mercadolibre" not in url:
+        return None
+    if _ML_VERIFICATION_PATH in (response.url or ""):
+        return "asked for an account verification instead of showing the product"
+    if response.status_code in (403, 429):
+        return f"refused the request (HTTP {response.status_code})"
+    return None
+
+
+def _explain_ml_block(nombre: str, reason: str, has_token: bool) -> None:
+    """Says why there is no price, and what fixes it."""
+    console.print(f"     [yellow]⚠️  MercadoLibre {reason}.[/yellow]")
+    if has_token:
+        hint = ("Its API did not return a price either: check that ml_access_token "
+                "in productos_a_monitorear.json is valid and not expired.")
+    else:
+        hint = ("It does this to automated requests from many connections. Set "
+                "ml_access_token in productos_a_monitorear.json and prices come from "
+                "its API instead (see the user guide, Price monitor).")
+    console.print(f"     [dim]{hint}[/dim]")
+    logger.warning(f"{nombre}: MercadoLibre {reason}")
+
+
 def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
     """Fetches the URL, scrapes the price, and triggers alerts/stock checks.
     """
@@ -421,7 +467,14 @@ def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
                 raise
             response = None  # the API already gave the price; the page was only for stock
         if response is not None:
-            if response.status_code == 200:
+            blocked = _ml_block_reason(url, response)
+            if blocked:
+                if price is None:
+                    _explain_ml_block(nombre, blocked, has_token=bool(access_token))
+                    return
+                # The API gave the price; the page would only have told the stock.
+                logger.info(f"{nombre}: MercadoLibre {blocked}; stock not checked")
+            elif response.status_code == 200:
                 soup = BeautifulSoup(response.content, "html.parser")
             elif price is None:
                 console.print(f"     [yellow]⚠️  HTTP {response.status_code}[/yellow]")

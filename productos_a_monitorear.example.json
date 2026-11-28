@@ -1,8 +1,8 @@
 {
     "settings": {
         "currency_code": "COP",
-        "decimal_separator": ".",
-        "thousands_separator": ",",
+        "decimal_separator": ",",
+        "thousands_separator": ".",
         "telegram_token": "",
         "telegram_chat_id": "",
         "ml_access_token": ""
