@@ -134,7 +134,7 @@ def test_missing_key_names_the_exact_variable_to_set():
 
 
 def test_gemini_still_reads_google_api_key(monkeypatch, built):
-    """Backward compatibility: existing setups must keep working untouched."""
+    """With nothing configured but GOOGLE_API_KEY, gemini is used with that key."""
     monkeypatch.setenv("GOOGLE_API_KEY", "AIza_existing")
     registry.get_provider(Capability.TEXT)
     assert built[0]["name"] == "gemini"
@@ -149,10 +149,10 @@ def test_model_override_is_passed_through(monkeypatch, built):
 
 
 # ── missing optional SDK ─────────────────────────────────────────────────────
-# `openai` and `anthropic` are declared dependencies, but a user on an old
-# install (or a partial one) can easily have neither. The import lives inside
-# `_build`, so a plain ImportError escapes every tool's `except AIProviderError`
-# and surfaces as a raw traceback. These pin the friendly message instead.
+# `openai` and `anthropic` are declared dependencies, but a partial install can
+# still be missing either. The import lives inside `_build`, so a plain
+# ImportError would escape every tool's `except AIProviderError` and surface as
+# a raw traceback. These pin the friendly message instead.
 def test_a_missing_sdk_is_reported_as_a_provider_error(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
 

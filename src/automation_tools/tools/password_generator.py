@@ -72,7 +72,9 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 # ─── Word list for memorable passphrases ───
-# Spanish words are used to maintain the tool's original vocabulary.
+# Short, common Spanish words, written without accents so a passphrase types
+# the same on any keyboard layout. Each word adds log2(len(WORD_LIST)) bits of
+# entropy, so the list must only grow: removing words weakens every passphrase.
 WORD_LIST = [
     "aceite", "acero", "agua", "aguila", "aire", "alfa", "alma", "alto",
     "ambar", "amor", "angel", "anillo", "arbol", "arco", "arena", "arma",
@@ -523,8 +525,8 @@ def run_copy_password(password: str) -> bool:
 def main() -> None:
     """CLI entry point for the Password Manager.
 
-    This was the one tool the menu could reach and the command line could not,
-    which also made it the one entry in the README's table nobody could run.
+    Offers the same four actions as the menu screen: generate, passphrase,
+    check (strength plus the HIBP lookup) and copy.
     """
     parser = ArgumentParser(
         description="Generate passwords or passphrases and score their strength."

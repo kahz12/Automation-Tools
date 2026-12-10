@@ -254,8 +254,9 @@ def run_pdf_encrypt(input_path: str, password: str, output_path: Optional[str] =
 
     writer = PdfWriter()
     writer.append(reader)
-    # AES-256 only. The old fallback silently switched to pypdf's weaker default
-    # cipher; pypdf>=4 and the required cryptography package always support AES.
+    # AES-256 only, with no fallback to pypdf's weaker default cipher: pypdf>=4
+    # with the cryptography package (a required dependency) always supports
+    # AES, so a failure here is a real error, never a reason to encrypt weakly.
     writer.encrypt(user_password=password, algorithm="AES-256")
     if _write(writer, out):
         print_success(f"Encrypted → '{out}'")

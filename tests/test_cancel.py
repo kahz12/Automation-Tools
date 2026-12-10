@@ -2,7 +2,7 @@
 
 The first half tests the mechanism. The second runs each tool for real on real
 files and looks at what is on disk afterwards, because stopping is the easy
-part: the bugs live in what a run leaves behind when it stops halfway.
+part: what matters is what a run leaves behind when it stops halfway.
 """
 import os
 import pathlib
@@ -311,7 +311,7 @@ def test_nothing_new_blocks_where_cancel_cannot_reach():
 # ── Files: nothing half-written, nothing lost ────────────────────────────────
 @pytest.mark.parametrize("fmt, name", [("zip", "backup.zip"), ("tar.gz", "backup.tar.gz")])
 def test_a_cancelled_archive_keeps_the_backup_already_there(tmp_path, stop_after, fmt, name):
-    """Opening an archive empties it, so this used to cost the previous backup."""
+    """Opening an archive for writing empties it; a cancel must not cost the existing backup."""
     source = tmp_path / "data"
     source.mkdir()
     # Random, and big enough to be read in several chunks: this stops mid-file.

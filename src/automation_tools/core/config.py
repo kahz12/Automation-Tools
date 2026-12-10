@@ -18,7 +18,7 @@ def load_environment() -> None:
 
     Same places as every other config file, working directory first. A bare
     `load_dotenv()` searches upward from this source file, not from where the
-    command runs, so an installed copy never found one. Variables that are
+    command runs, so an installed copy would never find one. Variables that are
     already set win, and so do files earlier in the list: a project's own
     unrelated .env does not hide the keys kept in the data directory.
 
@@ -81,16 +81,17 @@ def _is_checkout(root: str) -> bool:
 
 
 def state_path(name: str) -> str:
-    """Absolute path for one piece of state, moved out of the checkout once.
+    """Absolute path for one piece of state, in the user data directory.
 
-    Earlier versions wrote next to the source. If that copy is still there and
-    the new location is free, it moves rather than starting empty, so nobody
-    loses their price history to an upgrade. Never overwrites, and keeps using
-    the old path if the move fails.
+    A checkout may still hold the file next to the source, where older installs
+    kept their state. If it does and the data directory has no copy yet, the
+    file is moved there rather than starting empty, so updating never costs
+    anyone their price history. It never overwrites, and if the move fails it
+    keeps using the file where it is.
     """
     target = os.path.join(user_data_dir(), name)
     legacy = os.path.join(get_project_root(), name)
-    # Only ever migrate out of a real checkout. Installed, `get_project_root`
+    # Only ever move state out of a real checkout. Installed, `get_project_root`
     # points into the interpreter's lib directory, and a file that happens to
     # share a name there belongs to somebody else.
     if not _is_checkout(get_project_root()):
@@ -148,9 +149,12 @@ def get_downloads_folder() -> str:
         return downloads_path
 
 def load_json_config(filename: str = "productos_a_monitorear.json") -> Dict[str, Any]:
-    """Loads a JSON configuration file from the project root.
-    If the file doesn't exist, it returns a default configuration structure.
-    Specifically used for the price monitor tool.
+    """Loads the price monitor's JSON config, wherever `find_config_file` finds it.
+
+    A missing, unreadable or malformed file yields the default structure, with
+    an error printed for the last two. A file that is just a list is taken as
+    the product list; otherwise the file's own settings are merged over the
+    defaults, so every setting has a value.
     """
     filepath = find_config_file(filename)
 

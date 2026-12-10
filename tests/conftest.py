@@ -17,7 +17,7 @@ def _isolate_provider_env(monkeypatch):
     `$AI_PROVIDER`, and if that provider's key is exported too, the registry
     builds a real, unstubbed adapter instead of the double the test meant to
     use, which can fire a live call with a real key.
-    `tests/test_gemini_shim.py` is the concrete case: it drives
+    `tests/test_transcriber_end_to_end.py` is the concrete case: it drives
     `run_transcriber` through the real registry and stubs only the Gemini SDK,
     so an ambient `AI_PROVIDER=openai` plus `OPENAI_API_KEY` would send it to
     the real OpenAI audio endpoint.

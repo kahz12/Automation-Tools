@@ -1,9 +1,10 @@
 """Shared command-line conventions.
 
-The project grew a few tools independently, so equivalent options had
-different names (``--out`` versus ``--output`` and, in places, Spanish-only
-flags).  ``ArgumentParser`` below keeps every historical spelling while also
-exposing a predictable English/Spanish alias for new scripts.
+Tools do not all spell equivalent options the same way (``--out`` versus
+``--output``, and a few are declared in Spanish, like the renamer's
+``--aplicar``). ``ArgumentParser`` below registers each option under the
+spelling the tool declares plus its English and Spanish aliases, so a script
+can use whichever one it expects with any tool.
 """
 
 from __future__ import annotations
@@ -12,8 +13,8 @@ import argparse
 from typing import Any, Callable, Iterable, List, Optional
 
 
-# Aliases are intentionally option-only.  Positional arguments and subcommand
-# names remain unchanged, which avoids ambiguity and preserves old scripts.
+# Aliases apply to options only. Positional arguments and subcommand names
+# are never aliased, so one can never be read as the other.
 _OPTION_ALIASES: dict[str, tuple[str, ...]] = {
     "--out": ("--output", "--salida"),
     "--output": ("--out", "--salida"),
@@ -112,8 +113,8 @@ def _with_aliases(option_strings: Iterable[str]) -> List[str]:
     known = set(expanded)
     for option in list(expanded):
         aliases = list(_OPTION_ALIASES.get(option, ()))
-        # Also expand a historical/translated spelling when it is the
-        # spelling declared by a tool (e.g. renamer's --aplicar).
+        # The table is keyed by the English spelling, so a tool that declares
+        # the Spanish one (renamer's --aplicar) is matched by value instead.
         aliases.extend(
             canonical
             for canonical, names in _OPTION_ALIASES.items()
@@ -155,8 +156,8 @@ def int_range(
     """An argparse `type=` for a whole number within bounds.
 
     An out-of-range value is a usage error, exit code 2, instead of something
-    each tool has to survive further down: `--interval -1` used to run one
-    full check before dying in time.sleep.
+    each tool has to survive further down: without the check, `--interval -1`
+    would run one full round of the monitor before failing in time.sleep.
     """
     def parse(text: str) -> int:
         """Parses a whole number and checks that it is within the range."""

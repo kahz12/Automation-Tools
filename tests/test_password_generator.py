@@ -83,7 +83,7 @@ def test_check_pwned_not_found(monkeypatch):
 
 
 def test_a_generated_password_is_displayed_exactly(capsys):
-    """"[", "]" and "/" are real symbols here, and the table used to parse them."""
+    """"[", "]" and "/" are real password symbols here, not markup for the table."""
     for password in ("ab[d]cd", "ab[i]cd", "xy[/]zz", "ab[/q]cd"):
         pg.display_passwords([password])
         assert password in capsys.readouterr().out

@@ -35,11 +35,16 @@ class _Harness(App):
         self.push_screen(self._first)
 
 
-def _submit(screen, prepare):
-    """Fills the form with `prepare(screen)` and presses RUN; returns the tool kwargs."""
+def _submit(screen, prepare, tools=None):
+    """Fills the form with `prepare(screen)` and presses RUN; returns the tool kwargs.
+
+    `tools`, when given, collects the functions RUN would have started.
+    """
     captured = {}
 
     async def fake_run_tool(fn, **kwargs):
+        if tools is not None:
+            tools.append(fn)
         captured.update(kwargs)
 
     screen._run_tool = fake_run_tool
@@ -68,7 +73,7 @@ def _fill_rename(old, new):
 
 @pytest.mark.parametrize("old, new", [("_", " "), (" ", "_"), (" - ", "-")])
 def test_rename_text_keeps_its_spaces(old, new):
-    """Replacing "_" with " " used to delete the underscores instead."""
+    """The fields are read raw: stripping them would turn "_" -> " " into deleting "_"."""
     sent = _submit(RenamerScreen(), _fill_rename(old, new))
     assert (sent["old_text"], sent["new_text"]) == (old, new)
 
@@ -120,6 +125,61 @@ def test_a_pdf_password_is_used_exactly_as_typed():
     assert _submit(PdfToolkitScreen(), prepare)["password"] == " my pass "
 
 
+def _pdf_form(op, fields):
+    def prepare(screen):
+        screen.query_one(f"#rb-{op}", RadioButton).value = True
+        for field, value in fields.items():
+            screen.query_one(f"#{field}", Input).value = value
+    return prepare
+
+
+@pytest.mark.parametrize("op, fields, tool, expected", [
+    ("split", {"split-input": "/a.pdf"},
+     "run_pdf_split", {"input_path": "/a.pdf", "output_dir": None}),
+    ("extract", {"extract-input": "/a.pdf", "extract-pages": " 1-3,5 ", "extract-out": "/x.pdf"},
+     "run_pdf_extract", {"input_path": "/a.pdf", "pages": "1-3,5", "output_path": "/x.pdf"}),
+    ("rotate", {"rotate-input": "/a.pdf", "rotate-pages": "2"},
+     "run_pdf_rotate", {"input_path": "/a.pdf", "angle": 90, "pages": "2", "output_path": None}),
+    ("encrypt", {"encrypt-input": "/a.pdf", "encrypt-pwd": "pw", "encrypt-out": "/e.pdf"},
+     "run_pdf_encrypt", {"input_path": "/a.pdf", "password": "pw", "output_path": "/e.pdf"}),
+    ("decrypt", {"decrypt-input": "/a.pdf", "decrypt-pwd": " s "},
+     "run_pdf_decrypt", {"input_path": "/a.pdf", "password": " s ", "output_path": None}),
+])
+def test_each_pdf_operation_runs_its_own_tool(op, fields, tool, expected):
+    tools = []
+    assert _submit(PdfToolkitScreen(), _pdf_form(op, fields), tools) == expected
+    assert [fn.__name__ for fn in tools] == [tool]
+
+
+def test_the_rotation_angle_comes_from_its_radio_set():
+    def prepare(screen):
+        _pdf_form("rotate", {"rotate-input": "/a.pdf"})(screen)
+        screen.query_one("#rb-270", RadioButton).value = True
+
+    assert _submit(PdfToolkitScreen(), prepare)["angle"] == 270
+
+
+@pytest.mark.parametrize("op, fields, message", [
+    ("merge", {"merge-out": "/o.pdf"}, "Provide PDF files or a folder."),
+    ("merge", {"merge-input": " , ", "merge-out": "/o.pdf"}, "Provide PDF files or a folder."),
+    ("merge", {"merge-input": "/a.pdf"}, "Output path is required."),
+    ("split", {}, "PDF file is required."),
+    ("extract", {"extract-pages": "1"}, "PDF file is required."),
+    ("extract", {"extract-input": "/a.pdf"}, "Page selection is required."),
+    ("rotate", {}, "PDF file is required."),
+    ("encrypt", {"encrypt-pwd": "x"}, "PDF file is required."),
+    ("encrypt", {"encrypt-input": "/a.pdf"}, "Password is required."),
+    ("decrypt", {"decrypt-pwd": "x"}, "PDF file is required."),
+])
+def test_a_pdf_form_missing_a_field_says_so_and_runs_nothing(op, fields, message):
+    screen = PdfToolkitScreen()
+    errors = []
+    screen._err = errors.append
+
+    assert _submit(screen, _pdf_form(op, fields)) == {}
+    assert errors == [message]
+
+
 def test_a_password_to_evaluate_is_used_exactly_as_typed():
     def prepare(screen):
         screen.query_one("#rb-strength", RadioButton).value = True
@@ -153,7 +213,7 @@ def test_shredding_survives_when_deleting_is_on():
 
 
 def test_a_malformed_youtube_url_is_a_form_error_not_a_crash():
-    """urlparse raised inside the RUN handler, which killed the app."""
+    """urlparse raises on it, and an exception inside the RUN handler kills the app."""
     screen = YoutubeScreen()
     errors = []
     screen._err = errors.append
@@ -207,7 +267,7 @@ def test_monitor_config_names_the_file_the_monitor_will_read(tmp_path, monkeypat
 
     out = _config_report(lambda: capsys.readouterr().out, tmp_path, monkeypatch)
 
-    # It used to name the checkout's path whatever the monitor would really read.
+    # The path shown must be the one the monitor really reads, not the checkout's.
     assert str(tmp_path / "productos_a_monitorear.json") in out.replace("\n", "")
     assert "No config file yet" not in out
 
@@ -225,7 +285,7 @@ def test_monitor_config_does_not_promise_a_file_nothing_creates(tmp_path, monkey
 
 @pytest.mark.parametrize("content", ["5", '[["x"]]', '{"a": 1}', '"text"', "not json"])
 def test_a_damaged_history_file_is_an_empty_history(content, tmp_path, monkeypatch):
-    """Valid JSON of the wrong shape used to stop the menu from opening."""
+    """Valid JSON of the wrong shape must not stop the menu from opening."""
     history = tmp_path / "history.json"
     history.write_text(content, encoding="utf-8")
     monkeypatch.setattr(menu, "HISTORY_FILE", str(history))
@@ -279,7 +339,7 @@ def test_a_resize_during_a_tool_reflows_the_home_screen():
 
 @pytest.mark.parametrize("key", ["q", "slash"])
 def test_home_screen_keys_do_nothing_on_top_of_a_tool(key):
-    """"q" with a radio list focused used to close the whole app, mid-run too."""
+    """"q" with a radio list focused must not close the whole app, mid-run or not."""
     async def go():
         app = AutomationApp(MENU_ENTRIES, [])
         async with app.run_test(size=(120, 40)) as pilot:
@@ -321,7 +381,7 @@ def test_switching_saving_off_saves_nothing_even_with_a_path_typed():
 
 @pytest.mark.parametrize("field", ["#length", "#count-pwd"])
 def test_a_number_field_that_is_not_a_number_is_a_form_error(field):
-    """It used to fall back to the default and run with a value nobody typed."""
+    """Falling back to the default would run the tool with a value nobody typed."""
     screen = PasswordScreen()
     errors = []
     screen._err = errors.append
@@ -342,7 +402,7 @@ def test_a_hidden_number_field_is_not_validated():
     assert _submit(ConverterScreen(), prepare)["quality"] == 85
 
 
-# ── options the command line had and the forms lacked ─────────────────────
+# ── form options that mirror command-line flags ───────────────────────────
 def test_the_renamer_can_restart_the_sequence_and_pick_a_date_format():
     def restart(screen):
         screen.query_one("#dir", Input).value = "/fake"

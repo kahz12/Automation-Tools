@@ -1,7 +1,7 @@
 """Retry/backoff loop shared by every provider family.
 
-Extracted from what used to be Gemini-only retry logic, so every provider gets
-the same treatment Gemini already had.
+Every provider request goes through `with_retry`, so a busy or rate-limited
+provider is retried with the same backoff whichever one is in use.
 """
 from __future__ import annotations
 

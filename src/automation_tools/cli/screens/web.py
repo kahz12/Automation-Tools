@@ -229,8 +229,8 @@ class WebClipperScreen(ToolScreen):
         timeout = self._int(self.query_one("#timeout", Input), "Timeout", 20, 1)
         if timeout is None:
             return
-        # The path field only hides when saving is switched off; a path typed
-        # before that still made the tool write the file.
+        # The path field only hides when saving is switched off, and it keeps
+        # its value, so a path typed before that must not reach the tool.
         out_path = (self._pval(self.query_one("#out-path", Input)) or None) if save else None
         await self._run_tool(
             web_clipper.run_web_clipper,

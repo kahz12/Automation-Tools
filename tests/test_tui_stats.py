@@ -1,10 +1,8 @@
 """The launcher's hero banner must report the provider actually in use.
 
-It read `GOOGLE_API_KEY` unconditionally and printed "Gemini key" right through
-the multi-provider migration, because nothing asserted on it. Same story as the
-provider dropdown that shipped dead. So these mount the real `AutomationApp` and
-read the string a user would actually see, rather than calling a helper that
-rebuilds it.
+A helper that rebuilds the string can pass while the screen shows something
+else, so these mount the real `AutomationApp` and read the string a user would
+actually see.
 """
 import asyncio
 
@@ -42,8 +40,8 @@ def test_the_banner_names_the_provider_actually_in_use(monkeypatch):
 def test_a_stale_google_key_does_not_fake_readiness(monkeypatch):
     """The false positive: configured for Groq, no Groq key, old Google one left.
 
-    The banner used to say "✓ set" here purely because GOOGLE_API_KEY existed,
-    telling the user they were ready for a run that could only fail.
+    Saying "✓ set" here just because GOOGLE_API_KEY exists would tell the user
+    they were ready for a run that can only fail.
     """
     monkeypatch.setenv("AI_PROVIDER", "groq")
     monkeypatch.setenv("GOOGLE_API_KEY", "AIza-left-over-from-last-year")
@@ -55,7 +53,7 @@ def test_a_stale_google_key_does_not_fake_readiness(monkeypatch):
 
 
 def test_the_default_provider_still_reports_its_own_key(monkeypatch):
-    """With no $AI_PROVIDER at all, the banner falls back to Gemini as before."""
+    """With no $AI_PROVIDER at all, the banner reports Gemini, the default."""
     monkeypatch.setenv("GOOGLE_API_KEY", "AIza-configured")
 
     stats = _hero_stats()

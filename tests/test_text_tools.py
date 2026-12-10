@@ -155,6 +155,6 @@ def test_readme_generator_asks_for_a_text_provider(tmp_path, captured_provider):
     assert calls[0]["capability"] is Capability.TEXT
     assert calls[0]["name"] == "groq"
     assert calls[0]["model"] == "openai/gpt-oss-20b"
-    # The instruction has to reach the provider as `system=`, not the old
-    # `system_instruction=` keyword, where a leftover is a runtime TypeError.
+    # The instruction has to reach the provider as `system=`, the keyword every
+    # adapter's generate_text takes; any other keyword is a runtime TypeError.
     assert "README.md" in stub.prompts[0]["system"]

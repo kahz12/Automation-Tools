@@ -1,7 +1,7 @@
 """Tests for the `atools` command.
 
-The point of this entry point is that a tool is reachable after `pip install`,
-which is exactly what running the module file by path never was.
+The point of this entry point is that every tool is reachable after
+`pip install`; running a module file by path only works from a checkout.
 """
 import sys
 import json
@@ -34,7 +34,7 @@ def test_no_arguments_prints_the_catalogue(capsys):
     assert excinfo.value.code == 0
     out = capsys.readouterr().out
     assert "vault" in out
-    # `[options]` is rich markup unless it is escaped, and it used to vanish.
+    # `[options]` is rich markup unless it is escaped; unescaped, it vanishes.
     assert "[options]" in out
 
 
@@ -125,7 +125,7 @@ def test_json_unknown_tool_has_no_human_noise(capsys):
 
 
 def test_a_tool_sees_the_keys_in_dotenv(tmp_path, monkeypatch, data_dir):
-    """The README promises .env works; only the menu used to read it."""
+    """The README promises .env works from the command line, not only from the menu."""
     import os
 
     monkeypatch.setenv("AT_DISPATCH_PROBE", "")

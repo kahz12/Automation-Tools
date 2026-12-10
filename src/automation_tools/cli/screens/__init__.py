@@ -1,7 +1,7 @@
 """Every tool screen, and the map from menu label to screen.
 
-Kept as the single import site the rest of the app already used, so
-splitting the module changed nothing outside this package.
+The rest of the app imports screens only from here, so how they are spread
+over the modules of this package stays an internal detail.
 """
 from automation_tools.cli.screens.base import (
     ConfirmModal, ExecutionScreen, ProviderFieldMixin, ToolScreen,

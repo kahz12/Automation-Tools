@@ -1,7 +1,7 @@
 """Tests for the shared report writer.
 
-Four tools used to carry their own copy of this, with different ideas about
-which errors to catch. These are the guarantees they all relied on.
+Every tool writes its reports through `export_rows` and `export_json`, so these
+are the guarantees they all rely on.
 """
 import csv
 

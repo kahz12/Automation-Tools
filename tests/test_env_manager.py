@@ -60,7 +60,7 @@ def test_generate_example_blanks_values_and_keeps_comments(tmp_path):
 
 
 def test_generate_example_blanks_commented_out_values(tmp_path):
-    """An old key left in a comment ended up in the committed template."""
+    """A value kept in a commented-out line must not reach the committed template."""
     env = tmp_path / ".env"
     env.write_text(
         "# Production key, swapped in March\n"

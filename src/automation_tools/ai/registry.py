@@ -45,10 +45,11 @@ PROVIDERS: Dict[str, ProviderSpec] = {
         label="Groq", family="openai_compat", base_url="https://api.groq.com/openai/v1",
         env_key="GROQ_API_KEY", key_hint="gsk_…",
         capabilities=frozenset({TEXT, VISION, AUDIO}),
-        # Groq shut down llama-3.3-70b-versatile and llama-4-scout on
-        # 2026-08-16; these are the migration targets it named. Whisper turbo
-        # is unaffected and stays. Groq rotates models faster than the others,
-        # so check console.groq.com/docs/deprecations when this next breaks.
+        # The replacements Groq names for llama-3.3-70b-versatile and
+        # llama-4-scout, which it shut down on 2026-08-16; Whisper turbo was not
+        # affected. Groq retires models faster than the other providers, and
+        # console.groq.com/docs/deprecations lists what goes next and what to
+        # move to.
         text_model="openai/gpt-oss-120b",
         vision_model="qwen/qwen3.6-27b",
         audio_model="whisper-large-v3-turbo",
@@ -65,11 +66,10 @@ PROVIDERS: Dict[str, ProviderSpec] = {
         label="Grok (xAI)", family="openai_compat", base_url="https://api.x.ai/v1",
         env_key="XAI_API_KEY", key_hint="xai-…",
         capabilities=frozenset({TEXT, VISION}),
-        # grok-4 was never formally retired, but it is gone from xAI's model
-        # catalog and its image support is undocumented, while grok-4.5 (the
-        # current flagship) is the model xAI's image-understanding guide is
-        # written against. Since this provider advertises VISION, it has to
-        # point at a model documented to accept images.
+        # grok-4.5 is the model xAI's image-understanding guide is written
+        # against. grok-4 is not listed in xAI's model catalog and its image
+        # support is undocumented, and this provider advertises VISION, so it
+        # has to point at a model documented to accept images.
         text_model="grok-4.5",
         vision_model="grok-4.5",
     ),
@@ -92,9 +92,9 @@ PROVIDERS: Dict[str, ProviderSpec] = {
         label="DeepSeek", family="openai_compat", base_url="https://api.deepseek.com/v1",
         env_key="DEEPSEEK_API_KEY", key_hint="sk-…",
         capabilities=frozenset({TEXT}),
-        # The legacy `deepseek-chat` alias was retired on 2026-07-24; only the
-        # explicit v4 ids answer now. v4-flash is DeepSeek's standard general
-        # model (v4-pro is the heavier, pricier tier).
+        # DeepSeek's API only answers to the explicit v4 ids; the generic
+        # `deepseek-chat` alias stopped working on 2026-07-24. v4-flash is its
+        # standard general model (v4-pro is the heavier, pricier tier).
         text_model="deepseek-v4-flash",
     ),
 }

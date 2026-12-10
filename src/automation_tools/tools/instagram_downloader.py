@@ -29,7 +29,7 @@ import re
 import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import sys
 import threading
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 from urllib.parse import urlparse
 
 from rich.markup import escape
@@ -47,7 +47,7 @@ _MEDIA_LABELS = {"all": "photos and videos", "images": "photos only", "videos": 
 
 _HOST = r"(?:https?://)?(?:www\.|m\.)?instagram\.com"
 # /p/<code>, /reel/<code>, /reels/<code> and /tv/<code>, optionally behind a
-# username, which is how the web app links to posts now. /reels/audio/<id> is
+# username, which is how the web app links to posts. /reels/audio/<id> is
 # a sound page, not a post, and /share/... links only redirect to one, which
 # yt-dlp does not follow, so both go to gallery-dl.
 _POST_RE = re.compile(
@@ -262,6 +262,86 @@ def _post_details(info: Dict[str, Any], entries: List[Dict[str, Any]],
     return _safe_name(str(shortcode)), _safe_name(str(username or "unknown"))
 
 
+def _read_post(ydl: Any, url: str) -> Optional[Dict[str, Any]]:
+    """The post's metadata from yt-dlp, or None after saying why there is none."""
+    import yt_dlp
+    try:
+        info = ydl.extract_info(url, download=False)
+    except yt_dlp.utils.DownloadError as exc:
+        # The logger already printed yt-dlp's own message.
+        if "login" in str(exc).lower() or "cookies" in str(exc).lower():
+            console.print(f"[dim]💡 {escape(_LOGIN_HINT)}[/dim]")
+        return None
+    except (yt_dlp.utils.YoutubeDLError, OSError, ValueError) as exc:
+        # A cookies file that is not in Netscape format, or a browser
+        # profile that cannot be read, fails here rather than as a
+        # download error.
+        print_error(escape(str(exc)))
+        return None
+    if not info:
+        print_error("Instagram returned nothing for that link.")
+        return None
+    return info
+
+
+def _post_entries(info: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The post's media: each carousel slide, or the post itself."""
+    if info.get("_type") == "playlist":
+        return [e for e in (info.get("entries") or []) if e]
+    return [info]
+
+
+class _Item(NamedTuple):
+    num: int                 # position in the post, 1-based
+    entry: Dict[str, Any]
+    is_video: bool
+
+
+def _post_items(entries: List[Dict[str, Any]], media: str) -> List[_Item]:
+    """The entries the media filter keeps.
+
+    Numbered by position in the carousel, like gallery-dl, even when the
+    filter leaves some positions out.
+    """
+    items = []
+    for num, entry in enumerate(entries, 1):
+        is_video = bool(entry.get("formats"))
+        if (media == "images" and is_video) or (media == "videos" and not is_video):
+            continue
+        items.append(_Item(num, entry, is_video))
+    return items
+
+
+def _post_shape(entries: List[Dict[str, Any]]) -> str:
+    """What the post is, for the header line: a carousel, a video or a photo."""
+    if len(entries) > 1:
+        return f"carousel of {len(entries)}"
+    return "video" if entries and entries[0].get("formats") else "photo"
+
+
+def _fetch_item(ydl: Any, params: Dict[str, Any], item: _Item, base: str,
+                cancel_event: Optional[threading.Event]) -> str:
+    """Download one item and say so: "saved", "skipped", "failed" or "cancelled"."""
+    import yt_dlp
+    try:
+        path, is_new = (_save_video(params, item.entry, base, cancel_event) if item.is_video
+                        else _save_image(ydl, item.entry, base, cancel_event))
+    except (_Cancelled, yt_dlp.utils.DownloadCancelled):
+        console.print("[dim #f59e0b]Cancelled; the partial file was left out.[/]")
+        return "cancelled"
+    except yt_dlp.utils.DownloadError:
+        return "failed"  # the logger already printed yt-dlp's reason
+    except Exception as exc:  # one broken item should not sink the rest
+        print_error(f"Item {item.num}: {escape(str(exc))}")
+        return "failed"
+    name = escape(os.path.basename(path))
+    if not is_new:
+        console.print(f"[dim]↷ {name} is already there[/dim]")
+        return "skipped"
+    console.print(f"[#22c55e]✓[/] {name}")
+    return "saved"
+
+
 def _download_post(url: str, media: str, out_root: str,
                    cookie_file: Optional[str], browser: Optional[str],
                    cancel_event: Optional[threading.Event],
@@ -275,83 +355,38 @@ def _download_post(url: str, media: str, out_root: str,
     params = _ytdlp_params(cookie_file, browser)
     print_step("Reading the post…")
     with yt_dlp.YoutubeDL(params) as ydl:
-        try:
-            info = ydl.extract_info(url, download=False)
-        except yt_dlp.utils.DownloadError as exc:
-            # The logger already printed yt-dlp's own message.
-            if "login" in str(exc).lower() or "cookies" in str(exc).lower():
-                console.print(f"[dim]💡 {escape(_LOGIN_HINT)}[/dim]")
+        info = _read_post(ydl, url)
+        if info is None:
             return False
-        except (yt_dlp.utils.YoutubeDLError, OSError, ValueError) as exc:
-            # A cookies file that is not in Netscape format, or a browser
-            # profile that cannot be read, fails here rather than as a
-            # download error.
-            print_error(escape(str(exc)))
-            return False
-        if not info:
-            print_error("Instagram returned nothing for that link.")
-            return False
-
-        if info.get("_type") == "playlist":
-            entries = [e for e in (info.get("entries") or []) if e]
-        else:
-            entries = [info]
+        entries = _post_entries(info)
         shortcode, username = _post_details(info, entries, url)
         folder = os.path.join(out_root, username)
-
-        # Numbered by position in the carousel, like gallery-dl, even when the
-        # filter leaves some positions out.
-        wanted = []
-        for num, entry in enumerate(entries, 1):
-            is_video = bool(entry.get("formats"))
-            if (media == "images" and is_video) or (media == "videos" and not is_video):
-                continue
-            wanted.append((num, entry, is_video))
-
-        if len(entries) > 1:
-            shape = f"carousel of {len(entries)}"
-        else:
-            shape = "video" if entries and entries[0].get("formats") else "photo"
-        print_step(f"@{escape(username)} · {shape}")
-        if not wanted:
+        items = _post_items(entries, media)
+        print_step(f"@{escape(username)} · {_post_shape(entries)}")
+        if not items:
             print_warning(f"This post has no {'videos' if media == 'videos' else 'photos'}.")
             return True
 
-        saved = skipped = failed = 0
-        for index, (num, entry, is_video) in enumerate(wanted, 1):
+        counts = {"saved": 0, "skipped": 0, "failed": 0}
+        for index, item in enumerate(items, 1):
             if cancel_event is not None and cancel_event.is_set():
                 console.print("[dim #f59e0b]Cancelled before the next item.[/]")
                 return False
             if progress_callback is not None:
-                progress_callback(current=index - 1, total=len(wanted),
-                                  message=f"Item {index}/{len(wanted)}")
-            base = os.path.join(folder, f"{shortcode}_{num}")
-            try:
-                path, is_new = (_save_video(params, entry, base, cancel_event) if is_video
-                                else _save_image(ydl, entry, base, cancel_event))
-            except (_Cancelled, yt_dlp.utils.DownloadCancelled):
-                console.print("[dim #f59e0b]Cancelled; the partial file was left out.[/]")
+                progress_callback(current=index - 1, total=len(items),
+                                  message=f"Item {index}/{len(items)}")
+            base = os.path.join(folder, f"{shortcode}_{item.num}")
+            outcome = _fetch_item(ydl, params, item, base, cancel_event)
+            if outcome == "cancelled":
                 return False
-            except yt_dlp.utils.DownloadError:
-                failed += 1  # the logger already printed yt-dlp's reason
-                continue
-            except Exception as exc:  # one broken item should not sink the rest
-                failed += 1
-                print_error(f"Item {num}: {escape(str(exc))}")
-                continue
-            if is_new:
-                saved += 1
-                console.print(f"[#22c55e]✓[/] {escape(os.path.basename(path))}")
-            else:
-                skipped += 1
-                console.print(f"[dim]↷ {escape(os.path.basename(path))} is already there[/dim]")
+            counts[outcome] += 1
 
         if progress_callback is not None:
-            progress_callback(current=len(wanted), total=len(wanted), message="Done")
-    _report(saved, skipped, folder)
-    if failed:
-        print_error(f"{failed} item(s) could not be downloaded.")
-    return failed == 0
+            progress_callback(current=len(items), total=len(items), message="Done")
+    _report(counts["saved"], counts["skipped"], folder)
+    if counts["failed"]:
+        print_error(f"{counts['failed']} item(s) could not be downloaded.")
+    return counts["failed"] == 0
 
 
 # ── Engine 2: profiles, stories and the rest through gallery-dl ───────────

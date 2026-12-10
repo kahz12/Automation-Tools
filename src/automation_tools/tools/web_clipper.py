@@ -3,7 +3,7 @@ from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 import os
 import re
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Dict, Optional
 from urllib.parse import urljoin
 
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
@@ -168,68 +168,105 @@ def _to_markdown(node, base_url: str, include_images: bool) -> str:
         return _ws(str(node))
     if not isinstance(node, Tag):
         return ""
+    # Any tag without a renderer of its own (div, section, span, li,
+    # article…) is a plain container: only its children count.
+    render = _RENDERERS.get(node.name.lower(), _md_children)
+    return render(node, base_url, include_images)
 
-    name = node.name.lower()
 
-    def children() -> str:
-        """Markdown for all of this node's children."""
-        return "".join(_to_markdown(c, base_url, include_images) for c in node.children)
+# Every renderer takes (node, base_url, include_images) and returns Markdown.
+_Renderer = Callable[["Tag", str, bool], str]
 
-    if name in ("script", "style", "noscript"):
+
+def _md_children(node: "Tag", base_url: str, include_images: bool) -> str:
+    """Markdown for all of a node's children."""
+    return "".join(_to_markdown(c, base_url, include_images) for c in node.children)
+
+
+def _md_literal(text: str) -> _Renderer:
+    """A renderer that ignores the node and returns `text` (br, hr, scripts)."""
+    return lambda node, base_url, include_images: text
+
+
+def _md_wrapped(before: str, after: str) -> _Renderer:
+    """A renderer that wraps the node's Markdown, or drops the node when it is empty."""
+    def render(node: "Tag", base_url: str, include_images: bool) -> str:
+        inner = _md_children(node, base_url, include_images).strip()
+        return f"{before}{inner}{after}" if inner else ""
+    return render
+
+
+def _md_code(node: "Tag", base_url: str, include_images: bool) -> str:
+    # Inside <pre> the block renderer already took the text verbatim.
+    if node.find_parent("pre") is not None:
+        return _md_children(node, base_url, include_images)
+    inner = node.get_text().strip()
+    return f"`{inner}`" if inner else ""
+
+
+def _md_link(node: "Tag", base_url: str, include_images: bool) -> str:
+    inner = _md_children(node, base_url, include_images).strip() or str(node.get("title") or "")
+    href = str(node.get("href") or "")
+    if href:
+        href = urljoin(base_url, href)
+    return f"[{inner}]({href})" if inner and href else inner
+
+
+def _md_image(node: "Tag", base_url: str, include_images: bool) -> str:
+    if not include_images:
         return ""
-    if name == "br":
-        return "  \n"
-    if name == "hr":
-        return "\n\n---\n\n"
-    if name in ("strong", "b"):
-        inner = children().strip()
-        return f"**{inner}**" if inner else ""
-    if name in ("em", "i"):
-        inner = children().strip()
-        return f"*{inner}*" if inner else ""
-    if name == "code" and node.find_parent("pre") is None:
-        inner = node.get_text().strip()
-        return f"`{inner}`" if inner else ""
-    if name == "a":
-        inner = children().strip() or str(node.get("title") or "")
-        href = str(node.get("href") or "")
-        if href:
-            href = urljoin(base_url, href)
-        return f"[{inner}]({href})" if inner and href else inner
-    if name == "img":
-        if not include_images:
-            return ""
-        src = str(node.get("src") or node.get("data-src") or "")
-        if src:
-            src = urljoin(base_url, src)
-        return f"![{str(node.get('alt') or '')}]({src})" if src else ""
-    if name in ("h1", "h2", "h3", "h4", "h5", "h6"):
-        inner = children().strip()
-        return f"\n\n{'#' * int(name[1])} {inner}\n\n" if inner else ""
-    if name == "p":
-        inner = children().strip()
-        return f"\n\n{inner}\n\n" if inner else ""
-    if name == "blockquote":
-        inner = children().strip()
-        if not inner:
-            return ""
-        quoted = "\n".join(f"> {line}" for line in inner.splitlines())
-        return f"\n\n{quoted}\n\n"
-    if name == "pre":
-        body = node.get_text().rstrip()
-        return f"\n\n```\n{body}\n```\n\n" if body else ""
-    if name in ("ul", "ol"):
-        lines = []
-        for i, li in enumerate(node.find_all("li", recursive=False), 1):
-            item = _to_markdown(li, base_url, include_images).strip()
-            if not item:
-                continue
-            prefix = f"{i}. " if name == "ol" else "- "
-            lines.append(prefix + item.replace("\n", "\n  "))
-        body = "\n".join(lines)
-        return f"\n\n{body}\n\n" if body else ""
-    # Generic container (div, section, span, li, article…): render the children.
-    return children()
+    src = str(node.get("src") or node.get("data-src") or "")
+    if not src:
+        return ""
+    return f"![{str(node.get('alt') or '')}]({urljoin(base_url, src)})"
+
+
+def _md_blockquote(node: "Tag", base_url: str, include_images: bool) -> str:
+    inner = _md_children(node, base_url, include_images).strip()
+    if not inner:
+        return ""
+    quoted = "\n".join(f"> {line}" for line in inner.splitlines())
+    return f"\n\n{quoted}\n\n"
+
+
+def _md_pre(node: "Tag", base_url: str, include_images: bool) -> str:
+    body = node.get_text().rstrip()
+    return f"\n\n```\n{body}\n```\n\n" if body else ""
+
+
+def _md_list(node: "Tag", base_url: str, include_images: bool) -> str:
+    ordered = node.name.lower() == "ol"
+    lines = []
+    for i, li in enumerate(node.find_all("li", recursive=False), 1):
+        item = _to_markdown(li, base_url, include_images).strip()
+        if not item:
+            continue
+        prefix = f"{i}. " if ordered else "- "
+        lines.append(prefix + item.replace("\n", "\n  "))
+    body = "\n".join(lines)
+    return f"\n\n{body}\n\n" if body else ""
+
+
+_RENDERERS: Dict[str, _Renderer] = {
+    "script": _md_literal(""),
+    "style": _md_literal(""),
+    "noscript": _md_literal(""),
+    "br": _md_literal("  \n"),
+    "hr": _md_literal("\n\n---\n\n"),
+    "strong": _md_wrapped("**", "**"),
+    "b": _md_wrapped("**", "**"),
+    "em": _md_wrapped("*", "*"),
+    "i": _md_wrapped("*", "*"),
+    "p": _md_wrapped("\n\n", "\n\n"),
+    **{f"h{level}": _md_wrapped(f"\n\n{'#' * level} ", "\n\n") for level in range(1, 7)},
+    "code": _md_code,
+    "a": _md_link,
+    "img": _md_image,
+    "blockquote": _md_blockquote,
+    "pre": _md_pre,
+    "ul": _md_list,
+    "ol": _md_list,
+}
 
 
 def _cleanup(markdown: str) -> str:

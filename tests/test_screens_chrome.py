@@ -2,8 +2,8 @@
 
 `test_cli_wiring` checks the maps line up; this actually mounts each screen in a
 headless Textual app, which is what catches a screen that references a widget it
-never composes. It is also the safety net for refactoring the shared layout out
-of the 25 individual `compose()` methods.
+never composes. It also compares each screen's widgets with `screens_golden`, so
+a change to the shared layout cannot drop a field from any of the 25 forms.
 """
 import asyncio
 
@@ -86,7 +86,7 @@ def test_every_screen_header_shows_its_title(label, screen_cls):
 
 @pytest.mark.parametrize("label,screen_cls", sorted(SCREEN_MAP.items()))
 def test_every_screen_still_composes_the_same_widgets(label, screen_cls):
-    """Guards the shared-chrome refactor: no field may silently disappear."""
+    """No field may silently disappear from a form; see screens_golden.py."""
     expected = SCREEN_WIDGETS.get(screen_cls.__name__)
     assert expected is not None, (
         f"{screen_cls.__name__} is not in screens_golden.py — add it deliberately"
@@ -183,8 +183,9 @@ def test_picking_a_provider_relabels_and_refills_the_key_field(name, monkeypatch
 def test_the_key_field_starts_labelled_for_the_default_provider(name, monkeypatch):
     """The state the screen mounts in, before the user touches anything.
 
-    This is what replaced the old hardcoded GOOGLE_API_KEY prefill, so it needs
-    its own guard: gutting `on_mount` leaves every other test passing.
+    The label follows the default provider, not whichever key happens to be
+    exported. It needs its own test because emptying `on_mount` would leave
+    every other test passing.
     """
     monkeypatch.setenv("GOOGLE_API_KEY", "key-from-the-environment")
     screen_cls = next(c for c in SCREEN_MAP.values() if c.__name__ == name)

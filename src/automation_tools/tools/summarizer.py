@@ -67,11 +67,11 @@ def run_summarizer(filepath: str, api_key: Optional[str] = None,
                    out_path: Optional[str] = None,
                    provider: Optional[str] = None,
                    model: Optional[str] = None) -> bool:
-    """Orchestrates the summarization workflow:
+    """Orchestrates the summarization workflow, map-reduce style:
     1. Extracts text from the document.
     2. Chunks text if it is too long.
-    3. Summarizes individual chunks (Map phase).
-    4. Consolidates chunk summaries into a final report (Reduce phase).
+    3. Summarizes each chunk on its own (the map).
+    4. Merges the chunk summaries into the final report (the reduce).
     """
 
     if not os.path.exists(filepath):

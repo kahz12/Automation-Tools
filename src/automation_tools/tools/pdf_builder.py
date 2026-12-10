@@ -23,13 +23,13 @@ from automation_tools.core.logger import (
 # Build PDFs out of other things: one document, a pile of images, or a mixed
 # batch merged into a single file.
 #
-# This replaces the old LibreOffice-only converter. Office formats are read with
-# nothing but `zipfile` and `xml.etree` from the standard library (a .docx, .odt
-# or .pptx is a zip of XML), so there is no lxml, no python-docx and no external
-# binary in the default path. Pages are drawn with fpdf2, images placed with
-# Pillow, and existing PDFs stitched in with pypdf.
+# Office formats are read with nothing but `zipfile` and `xml.etree` from the
+# standard library (a .docx, .odt or .pptx is a zip of XML), so there is no
+# lxml, no python-docx and no external binary in the default path. Pages are
+# drawn with fpdf2, images placed with Pillow, and existing PDFs stitched in
+# with pypdf.
 #
-# LibreOffice is still used when it happens to be on PATH, because the pure
+# LibreOffice is used instead whenever it is on PATH, because the pure
 # Python route can only recover the text: headings, paragraphs and lists survive,
 # while embedded images, real tables, columns and fonts do not. Pass
 # use_libreoffice=False to force the Python engine and get the same output on
@@ -110,7 +110,12 @@ def _q(namespace: str, tag: str) -> str:
 
 
 def _heading_level(style: Optional[str]) -> Optional[str]:
-    """Maps a Word style name like 'Heading2' or 'Ttulo 1' onto h1..h3."""
+    """Maps a Word paragraph style onto h1..h3, or None for body text.
+
+    Word stores style ids rather than names, built from the localised name with
+    every non-ASCII letter dropped, so a Spanish "Título 1" arrives as "Ttulo1".
+    That is why "ttulo" is matched next to "titulo", "titre" and "head".
+    """
     if not style:
         return None
     match = re.search(r"(\d+)", style)
@@ -716,8 +721,8 @@ def _may_write(out: str, sources: List[str]) -> bool:
     """Whether `out` can be written: never over an input, and only with consent over anything else.
 
     Default outputs are named after their source (report.docx -> report.pdf),
-    and that name is often taken by a PDF somebody keeps, a signed copy say.
-    It used to be replaced without a word. With nobody to answer, the answer
+    and that name is often taken by a PDF somebody keeps, a signed copy say,
+    so replacing it has to be confirmed. With nobody to answer, the answer
     is no.
     """
     target = os.path.abspath(out)

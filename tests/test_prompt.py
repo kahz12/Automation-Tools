@@ -1,8 +1,8 @@
 """Tests for the confirmation indirection.
 
-The TUI used to answer these by overwriting `questionary.confirm` for the whole
-process. That worked until something escaped the restore, and it meant a
-third-party module carried the app's state.
+Tools ask through `prompt.confirm`; the TUI answers by installing a handler
+with `confirm_backend` for the length of a run, so questionary itself is never
+patched and nothing outside this module carries the app's state.
 """
 import io
 

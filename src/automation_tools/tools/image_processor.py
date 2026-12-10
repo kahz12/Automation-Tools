@@ -198,7 +198,7 @@ def _collect_files(input_path: str, recursive: bool,
 
     `exclude_dir` is pruned from the walk. The destination defaults to a
     `processed` subfolder of the source, so without this a recursive second run
-    picked up its own output from the first one and processed it again.
+    would pick up the first run's output and process it again.
     """
     return list(fs.walk_files(input_path, recursive=recursive,
                              extensions=SUPPORTED_EXTENSIONS,

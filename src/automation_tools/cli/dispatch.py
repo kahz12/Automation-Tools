@@ -17,12 +17,11 @@ from automation_tools.core.logger import console, print_error, setup_logger
 
 # One command that reaches every tool: `atools vault ./docs encrypt`.
 #
-# Each tool module already has its own argparse `main()`, but there was no way
-# to reach it once the package was installed. Running the file by path only
-# works from a checkout, and even then only if `src` happens to be on the path,
-# so the documented examples failed with ModuleNotFoundError. This forwards the
-# rest of the command line to the tool's own parser, which keeps every flag and
-# help text exactly where it already was.
+# Each tool module has its own argparse `main()`. Running a module file by path
+# only works from a checkout, and only if `src` happens to be on the path, so an
+# installed copy needs an entry point that can reach every tool. This one
+# forwards the rest of the command line to the tool's own parser, so every flag
+# and help text stays defined in one place: the tool itself.
 
 USAGE = "atools <tool> [options]    ·    atools --list    ·    atools <tool> --help"
 
@@ -158,9 +157,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         if json_mode:
             _run_json(name, entry, rest)
         result = entry()
-        # A tool may either retain the historical ``raise SystemExit`` style
-        # or return a bool/int.  Normalize both forms at the dispatcher
-        # boundary so console-script invocations never mask a failed run.
+        # A tool's main() either raises SystemExit itself or returns a
+        # bool/int. Both are turned into an exit status here, so a run from
+        # the console script never reports success for a failed run.
         raise SystemExit(exit_code(result))
     except KeyboardInterrupt:
         console.print()

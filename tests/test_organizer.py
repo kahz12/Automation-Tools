@@ -91,7 +91,7 @@ def _with_a_full_folder(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("flag, code", [("--help", 0), ("--no-such-flag", 2), ("-x", 2)])
 def test_a_flag_it_does_not_run_on_never_moves_anything(tmp_path, monkeypatch, flag, code):
-    """`atools organizer --help` used to reorganize the whole Downloads folder."""
+    """`atools organizer --help` prints help; it must not reorganize Downloads."""
     downloads = _with_a_full_folder(tmp_path, monkeypatch)
     monkeypatch.setattr("sys.argv", ["atools organizer", flag])
 

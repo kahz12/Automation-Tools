@@ -1,8 +1,9 @@
-"""Inventory of every tool screen's widgets, captured before the shared-chrome
-refactor of screens.py.
+"""Inventory of every tool screen's widget ids and classes.
 
-Regenerate this only when a screen's fields deliberately change, never to
-make a failing test pass."""
+test_screens_chrome mounts each screen and compares it against this, so a
+field cannot disappear from a form without a test noticing. Regenerate it only
+when a screen's fields deliberately change, never to make a failing test pass.
+"""
 
 SCREEN_WIDGETS = {
     'ArchiverScreen': {

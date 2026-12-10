@@ -1,9 +1,8 @@
 """Tests for the shared directory walk.
 
-Twelve tools used to carry their own version of this, and they disagreed:
-seven skipped symlinks and five followed them, two pruned their own output
-folder and the rest re-read what they had just written. These are the
-guarantees that now hold everywhere.
+Every tool that scans a tree goes through `walk_files`, so these are the
+guarantees they all rely on: symlinks, hidden entries, excludes, pruning the
+tool's own output folder, and a stable order.
 """
 import os
 

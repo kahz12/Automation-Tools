@@ -1,7 +1,7 @@
 """Screens for the tools that turn one format into another."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from textual import on
 from textual.app import ComposeResult
@@ -402,73 +402,93 @@ class PdfToolkitScreen(ToolScreen):
     async def action_do_run(self) -> None:
         """Validates the form and runs the chosen PDF operation."""
         from automation_tools.tools import pdf_toolkit
-        out: Optional[str] = None
-        pages: Optional[str] = None
         op = (self._rval(self.query_one("#op", RadioSet)) or "rb-merge").replace("rb-", "")
+        # Each reader checks its own section and returns the tool's arguments,
+        # or None once it has shown the user what is missing.
+        forms: Dict[str, Tuple[Callable[..., Any], Callable[[], Optional[Dict[str, Any]]]]] = {
+            "merge": (pdf_toolkit.run_pdf_merge, self._merge_args),
+            "split": (pdf_toolkit.run_pdf_split, self._split_args),
+            "extract": (pdf_toolkit.run_pdf_extract, self._extract_args),
+            "rotate": (pdf_toolkit.run_pdf_rotate, self._rotate_args),
+            "encrypt": (pdf_toolkit.run_pdf_encrypt, self._encrypt_args),
+            "decrypt": (pdf_toolkit.run_pdf_decrypt, self._decrypt_args),
+        }
+        tool, read_args = forms.get(op, forms["decrypt"])
+        kwargs = read_args()
+        if kwargs is not None:
+            await self._run_tool(tool, **kwargs)
 
-        if op == "merge":
-            inputs = ",".join(self._plist(self.query_one("#merge-input", Input)))
-            out = self._pval(self.query_one("#merge-out", Input))
-            if not inputs:
-                self._err("Provide PDF files or a folder.")
-                return
-            if not out:
-                self._err("Output path is required.")
-                return
-            await self._run_tool(pdf_toolkit.run_pdf_merge, inputs=inputs, output_path=out)
+    # ── one reader per operation ────────────────────────────────────────
+    def _input_pdf(self, section: str) -> Optional[str]:
+        """The section's input PDF, or None after saying it is required."""
+        path = self._pval(self.query_one(f"#{section}-input", Input))
+        if not path:
+            self._err("PDF file is required.")
+            return None
+        return path
 
-        elif op == "split":
-            inp = self._pval(self.query_one("#split-input", Input))
-            if not inp:
-                self._err("PDF file is required.")
-                return
-            out = self._pval(self.query_one("#split-out", Input)) or None
-            await self._run_tool(pdf_toolkit.run_pdf_split, input_path=inp, output_dir=out)
+    def _optional_out(self, section: str) -> Optional[str]:
+        """The section's output path; None lets the tool pick its default name."""
+        return self._pval(self.query_one(f"#{section}-out", Input)) or None
 
-        elif op == "extract":
-            inp = self._pval(self.query_one("#extract-input", Input))
-            pages = self._ival(self.query_one("#extract-pages", Input))
-            if not inp:
-                self._err("PDF file is required.")
-                return
-            if not pages:
-                self._err("Page selection is required.")
-                return
-            out = self._pval(self.query_one("#extract-out", Input)) or None
-            await self._run_tool(pdf_toolkit.run_pdf_extract, input_path=inp,
-                                 pages=pages, output_path=out)
+    def _merge_args(self) -> Optional[Dict[str, Any]]:
+        inputs = ",".join(self._plist(self.query_one("#merge-input", Input)))
+        out = self._pval(self.query_one("#merge-out", Input))
+        if not inputs:
+            self._err("Provide PDF files or a folder.")
+            return None
+        if not out:
+            self._err("Output path is required.")
+            return None
+        return {"inputs": inputs, "output_path": out}
 
-        elif op == "rotate":
-            inp = self._pval(self.query_one("#rotate-input", Input))
-            if not inp:
-                self._err("PDF file is required.")
-                return
-            angle_map = {"rb-90": 90, "rb-180": 180, "rb-270": 270}
-            angle = angle_map.get(self._rval(self.query_one("#rotate-angle", RadioSet)) or "rb-90", 90)
-            pages = self._ival(self.query_one("#rotate-pages", Input)) or None
-            out = self._pval(self.query_one("#rotate-out", Input)) or None
-            await self._run_tool(pdf_toolkit.run_pdf_rotate, input_path=inp,
-                                 angle=angle, pages=pages, output_path=out)
+    def _split_args(self) -> Optional[Dict[str, Any]]:
+        inp = self._input_pdf("split")
+        if inp is None:
+            return None
+        return {"input_path": inp, "output_dir": self._optional_out("split")}
 
-        elif op == "encrypt":
-            inp = self._pval(self.query_one("#encrypt-input", Input))
-            pwd = self.query_one("#encrypt-pwd", Input).value
-            if not inp:
-                self._err("PDF file is required.")
-                return
-            if not pwd:
-                self._err("Password is required.")
-                return
-            out = self._pval(self.query_one("#encrypt-out", Input)) or None
-            await self._run_tool(pdf_toolkit.run_pdf_encrypt, input_path=inp,
-                                 password=pwd, output_path=out)
+    def _extract_args(self) -> Optional[Dict[str, Any]]:
+        inp = self._input_pdf("extract")
+        if inp is None:
+            return None
+        pages = self._ival(self.query_one("#extract-pages", Input))
+        if not pages:
+            self._err("Page selection is required.")
+            return None
+        return {"input_path": inp, "pages": pages, "output_path": self._optional_out("extract")}
 
-        else:  # decrypt
-            inp = self._pval(self.query_one("#decrypt-input", Input))
-            pwd = self.query_one("#decrypt-pwd", Input).value
-            if not inp:
-                self._err("PDF file is required.")
-                return
-            out = self._pval(self.query_one("#decrypt-out", Input)) or None
-            await self._run_tool(pdf_toolkit.run_pdf_decrypt, input_path=inp,
-                                 password=pwd, output_path=out)
+    _ANGLES = {"rb-90": 90, "rb-180": 180, "rb-270": 270}
+
+    def _rotate_args(self) -> Optional[Dict[str, Any]]:
+        inp = self._input_pdf("rotate")
+        if inp is None:
+            return None
+        angle = self._ANGLES.get(self._rval(self.query_one("#rotate-angle", RadioSet)) or "rb-90", 90)
+        return {
+            "input_path": inp,
+            "angle": angle,
+            "pages": self._ival(self.query_one("#rotate-pages", Input)) or None,
+            "output_path": self._optional_out("rotate"),
+        }
+
+    # Passwords are read raw, not through _ival: spaces are part of them.
+    def _encrypt_args(self) -> Optional[Dict[str, Any]]:
+        inp = self._input_pdf("encrypt")
+        if inp is None:
+            return None
+        pwd = self.query_one("#encrypt-pwd", Input).value
+        if not pwd:
+            self._err("Password is required.")
+            return None
+        return {"input_path": inp, "password": pwd, "output_path": self._optional_out("encrypt")}
+
+    def _decrypt_args(self) -> Optional[Dict[str, Any]]:
+        inp = self._input_pdf("decrypt")
+        if inp is None:
+            return None
+        return {
+            "input_path": inp,
+            "password": self.query_one("#decrypt-pwd", Input).value,
+            "output_path": self._optional_out("decrypt"),
+        }

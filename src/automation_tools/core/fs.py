@@ -6,11 +6,9 @@ from automation_tools.core import cancel
 
 # One directory walk for the whole toolkit.
 #
-# Twelve tools had grown their own. Seven of them skipped symlinks and five did
-# not; two pruned their own output folder and the rest would happily re-process
-# what they had just written; three carried a byte-identical copy of the
-# exclude list. None of that was a decision, it was drift, and each behavior
-# had to be maintained in twelve places.
+# Every tool that scans a tree goes through `walk_files`, so they all agree on
+# what a scan means: how symlinks are treated, which names are excluded, that a
+# tool never reads back its own output folder, and in what order files come.
 #
 # The defaults here are the careful ones: symlinks are not followed, unreadable
 # directories are skipped instead of raising, and the order is sorted so two

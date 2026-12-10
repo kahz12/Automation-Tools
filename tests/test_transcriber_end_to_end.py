@@ -1,8 +1,4 @@
-"""End-to-end regression test: registry -> GeminiProvider.transcribe -> run_transcriber.
-
-The name is historical: this once exercised the `gemini_utils` shim, back when
-`transcriber.py` drove the google-genai client directly. The shim is gone, but
-the file was worth keeping for what it grew into.
+"""End-to-end test: registry -> GeminiProvider.transcribe -> run_transcriber.
 
 It calls the real, non-monkeypatched `ai.registry.get_provider`, which builds a
 real `GeminiProvider` whose only stubbed seam is `_make_client`, so no SDK
@@ -10,8 +6,8 @@ client is constructed and no socket opens. That is the whole chain a CLI
 invocation goes through. `tests/test_transcriber.py` monkeypatches
 `transcriber.get_provider` instead, so it never proves the registry wiring holds.
 
-Keep this file: nothing else asserts that `run_transcriber` writes the right
-content to the right default path through a real provider build.
+Nothing else asserts that `run_transcriber` writes the right content to the
+right default path through a real provider build.
 """
 import types
 
@@ -72,15 +68,12 @@ def fake_sdk_client(monkeypatch):
 
 
 def test_transcriber_writes_the_transcript_via_the_real_registry_path(fake_sdk_client, tmp_path):
-    """Regression guard: this used to fail with
+    """The whole chain, from the registry to the file on disk.
 
-        AttributeError: 'GeminiProvider' object has no attribute 'files'
-
-    back when `transcriber.py` reached for the SDK's `.files`/`.models` on
-    whatever the old shim handed it, while `GeminiProvider` kept the client
-    private. The upload/poll orchestration now lives inside the provider, so
-    nothing outside it touches the raw SDK surface. This test is what proves
-    the whole chain still holds together end to end.
+    `GeminiProvider` keeps the SDK client private and does the upload and the
+    polling itself, so the transcriber never touches the raw SDK surface (a
+    `.files` or `.models` reached from outside would be an AttributeError).
+    Only a run through a real provider build proves those pieces fit.
     """
     media = tmp_path / "clip.mp3"
     media.write_bytes(b"fake audio")

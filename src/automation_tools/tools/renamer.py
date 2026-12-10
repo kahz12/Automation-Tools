@@ -23,8 +23,8 @@ def _read_exif(img: "Image.Image") -> dict:
     """EXIF tags as {tag_id: value}, main IFD merged with the Exif sub-IFD.
 
     getexif() is the public API and exists on every image class, unlike the
-    private _getexif() this used to call, which is only defined on JPEG, TIFF
-    and PNG. The sub-IFD merge is not optional: cameras write DateTimeOriginal
+    private _getexif(), which is only defined on JPEG, TIFF and PNG. The
+    sub-IFD merge is not optional: cameras write DateTimeOriginal
     there, so reading getexif() alone would find nothing and every photo would
     silently fall back to its mtime.
     """
@@ -242,8 +242,8 @@ def _apply_renames(directory: str, plan: List[Tuple[str, str]]) -> int:
     """Performs the renames and returns how many succeeded.
 
     The order never lands a file on a name another file has yet to leave:
-    os.rename replaces an existing file without a word on POSIX, so the plan
-    order (IMG_a -> trip_001 before trip_001 -> trip_003) would have destroyed
+    os.rename replaces an existing file without a word on POSIX, so following
+    the plan order (IMG_a -> trip_001 before trip_001 -> trip_003) would destroy
     a file. A cycle (a -> b, b -> a) has no safe order and is opened by parking
     one file under a temporary name. A file whose rename fails keeps its name,
     so whatever was meant to take that name is skipped, never written over it.
@@ -314,6 +314,101 @@ def _apply_renames(directory: str, plan: List[Tuple[str, str]]) -> int:
     return applied
 
 
+def _list_files(directory: str, ext_filter: Optional[str]) -> List[str]:
+    """The directory's files, sorted so the numbering is predictable."""
+    files = sorted([f for f in os.listdir(directory) if os.path.isfile(os.path.join(directory, f))])
+    if ext_filter:
+        files = [f for f in files if f.lower().endswith(ext_filter.lower())]
+    return files
+
+
+def _resolve_pattern(directory: str, pattern: Optional[str],
+                     ext_filter: Optional[str]) -> Optional[str]:
+    """The pattern to number the files with, auto-detected when none was given.
+
+    None, after saying why, when there is none to be found or it cannot be
+    formatted with an index.
+    """
+    if not pattern:
+        detected, det_count, det_max = detect_dominant_pattern(directory, ext_filter)
+        if not detected:
+            print_error(
+                "Pattern is required in 'patron' mode. "
+                "Tip: use a placeholder like 'photo_{:03d}' (no extension)."
+            )
+            return None
+        console.print(
+            f"[dim]No pattern provided. Auto-detected dominant pattern: "
+            f"[bold]{detected}[/bold] ({det_count} file(s), max index: {det_max}).[/dim]"
+        )
+        pattern = detected
+
+    try:
+        pattern.format(1)
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
+        print_error(
+            f"Invalid pattern: '{pattern}'. "
+            "Use a placeholder like 'photo_{:03d}' (no extension)."
+        )
+        return None
+    return pattern
+
+
+def _skip_sequenced(files: List[str], pattern: str,
+                    continue_sequence: Optional[bool]) -> Tuple[List[str], int]:
+    """The files to number and the index to start from.
+
+    Files already named after the pattern keep their names and the numbering
+    goes on after the highest of them, unless continue_sequence is False.
+    """
+    matching, pending, max_index = _split_pattern_files(files, pattern)
+    if not matching:
+        return files, 1
+    found = (f"[dim]Detected {len(matching)} file(s) already in sequence "
+             f"(max index: {max_index}).")
+    if continue_sequence is False:
+        console.print(f"{found} Restarting numbering from 1.[/dim]")
+        return files, 1
+    console.print(f"{found} Continuing from {max_index + 1}.[/dim]")
+    return pending, max_index + 1
+
+
+def _settle_plan(directory: str, desired: List[Tuple[str, str]],
+                 auto_version: bool) -> List[Tuple[str, str]]:
+    """The renames to perform, after printing the conflicts found on the way."""
+    leaving = {src for src, dst in desired if dst != src}
+    while True:
+        plan, notes = _plan_renames(directory, desired, leaving, auto_version)
+        # A file skipped over a conflict keeps its name after all, so that
+        # name is not free either. Plan again until nothing changes.
+        stayed = leaving - {src for src, _ in plan}
+        if not stayed:
+            break
+        leaving -= stayed
+    for note in notes:
+        console.print(note)
+    return plan
+
+
+def _show_and_apply(directory: str, plan: List[Tuple[str, str]],
+                    apply_changes: bool, preview: bool) -> bool:
+    """Prints the plan, then carries it out if asked to (and confirmed, with preview)."""
+    for src_name, dst_name in plan:
+        console.print(f"'{src_name}' -> '{dst_name}'")
+
+    if not apply_changes:
+        console.print("\n[dim]To apply these changes, add --apply (or turn on Apply in the menu).[/dim]")
+        return True
+
+    if preview and not prompt.confirm(f"Apply these {len(plan)} renames?", default=True):
+        print_warning("Cancelled by user. No changes applied.")
+        return True
+
+    applied = _apply_renames(directory, plan)
+    print_success(f"Renaming complete. {applied}/{len(plan)} files processed.")
+    return applied == len(plan)
+
+
 def run_massive_rename(
     directory: str,
     mode: str,
@@ -340,12 +435,7 @@ def run_massive_rename(
         print_error(f"The directory '{directory}' does not exist.")
         return False
 
-    # Sort files to ensure predictable sequence numbering
-    files = sorted([f for f in os.listdir(directory) if os.path.isfile(os.path.join(directory, f))])
-
-    if ext_filter:
-        files = [f for f in files if f.lower().endswith(ext_filter.lower())]
-
+    files = _list_files(directory, ext_filter)
     if not files:
         print_warning("No files found to process.")
         return True
@@ -356,48 +446,13 @@ def run_massive_rename(
 
     count_start = 1
     if mode == 'patron':
-        if not pattern:
-            detected, det_count, det_max = detect_dominant_pattern(directory, ext_filter)
-            if detected:
-                console.print(
-                    f"[dim]No pattern provided. Auto-detected dominant pattern: "
-                    f"[bold]{detected}[/bold] ({det_count} file(s), max index: {det_max}).[/dim]"
-                )
-                pattern = detected
-            else:
-                print_error(
-                    "Pattern is required in 'patron' mode. "
-                    "Tip: use a placeholder like 'photo_{:03d}' (no extension)."
-                )
-                return False
-
-        try:
-            pattern.format(1)
-        except (ValueError, KeyError, IndexError, AttributeError, TypeError):
-            print_error(
-                f"Invalid pattern: '{pattern}'. "
-                "Use a placeholder like 'photo_{:03d}' (no extension)."
-            )
+        pattern = _resolve_pattern(directory, pattern, ext_filter)
+        if pattern is None:
             return False
-
-        matching, pending, max_index = _split_pattern_files(files, pattern)
-        if matching:
-            if continue_sequence is False:
-                console.print(
-                    f"[dim]Detected {len(matching)} file(s) already in sequence "
-                    f"(max index: {max_index}). Restarting numbering from 1.[/dim]"
-                )
-            else:
-                console.print(
-                    f"[dim]Detected {len(matching)} file(s) already in sequence "
-                    f"(max index: {max_index}). Continuing from {max_index + 1}.[/dim]"
-                )
-                files = pending
-                count_start = max_index + 1
-
-    if not files:
-        print_warning("No new files to rename — every file already matches the pattern.")
-        return True
+        files, count_start = _skip_sequenced(files, pattern, continue_sequence)
+        if not files:
+            print_warning("No new files to rename — every file already matches the pattern.")
+            return True
 
     print_step(f"Processing {len(files)} files in '{directory}'...")
     print_step(f"Mode: {mode}")
@@ -408,59 +463,29 @@ def run_massive_rename(
     # Build the full plan (source → destination) to handle collisions before applying.
     # Every new name first, collisions after. A destination held by a file
     # that is itself about to be renamed is free by the time it is needed;
-    # checking against the disk alone sent IMG_a.jpg to trip_001_1.jpg under
-    # --restart-sequence, because trip_001.jpg was still there on its way to
-    # trip_003.jpg.
+    # checking against the disk alone would send IMG_a.jpg to trip_001_1.jpg
+    # under --restart-sequence, because trip_001.jpg is still there on its way
+    # to trip_003.jpg.
     desired: List[Tuple[str, str]] = []
-    count = count_start
-    for filename in files:
+    for index, filename in enumerate(files, count_start):
         cancel.check()
         desired.append((filename, generate_new_name(
             filename=filename,
             directory=directory,
             mode=mode,
-            index=count,
+            index=index,
             pattern=pattern,
             date_format=date_format,
             keep_name=keep_name,
             old_text=old_text,
             new_text=new_text,
         )))
-        count += 1
 
-    leaving = {src for src, dst in desired if dst != src}
-    while True:
-        plan, notes = _plan_renames(directory, desired, leaving, auto_version)
-        # A file skipped over a conflict keeps its name after all, so that
-        # name is not free either. Plan again until nothing changes.
-        stayed = leaving - {src for src, _ in plan}
-        if not stayed:
-            break
-        leaving -= stayed
-    for note in notes:
-        console.print(note)
-
+    plan = _settle_plan(directory, desired, auto_version)
     if not plan:
         print_warning("No changes to apply.")
         return True
-
-    # Display the plan
-    for src_name, dst_name in plan:
-        console.print(f"'{src_name}' -> '{dst_name}'")
-
-    if preview and apply_changes:
-        if not prompt.confirm(f"Apply these {len(plan)} renames?", default=True):
-            print_warning("Cancelled by user. No changes applied.")
-            return True
-
-    # Apply renames
-    if apply_changes:
-        applied = _apply_renames(directory, plan)
-        print_success(f"Renaming complete. {applied}/{len(plan)} files processed.")
-        return applied == len(plan)
-    else:
-        console.print("\n[dim]To apply these changes, add --apply (or turn on Apply in the menu).[/dim]")
-        return True
+    return _show_and_apply(directory, plan, apply_changes, preview)
 
 
 def main():

@@ -327,10 +327,11 @@ def verify_md5(path: str, stream: StreamInfo, ffmpeg: str) -> Tuple[Optional[boo
     low_bits = 0
     tail = b""
 
-    # Reading a pipe directly can block forever before ``wait(timeout)`` is
-    # reached, so the old timeout did not protect a stuck ffmpeg process. A
-    # small reader thread keeps the main thread deadline-aware while retaining
-    # bounded memory (chunks are consumed as they arrive).
+    # Reading the pipe on this thread could block forever before
+    # ``wait(timeout)`` is ever reached, so a timeout alone would not protect
+    # against a stuck ffmpeg. A small reader thread keeps this one free to
+    # watch the deadline, and the bounded queue keeps memory flat (chunks are
+    # consumed as they arrive).
     chunks: "queue.Queue[Optional[bytes]]" = queue.Queue(maxsize=4)
     reader_error: list[BaseException] = []
 

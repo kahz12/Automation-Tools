@@ -49,9 +49,9 @@ def test_load_json_config_accepts_bare_list(monkeypatch, tmp_path):
 
 
 # ── where state and config live ─────────────────────────────────────────────
-# The project used to write its database, its history and its log next to the
-# source. That only works from a checkout: installed with pip the same path
-# lands inside the interpreter's lib directory.
+# The database, the history and the log go to the user data directory. A path
+# next to the source only works from a checkout: installed with pip it lands
+# inside the interpreter's lib directory.
 
 def test_user_data_dir_is_outside_the_source_tree(monkeypatch, tmp_path):
     # Every platform keeps this somewhere different, so pin all the inputs.
@@ -76,7 +76,7 @@ def test_state_path_moves_a_checkout_file_once(monkeypatch, tmp_path, data_dir):
 
     moved = config.state_path("history.json")
     assert moved.startswith(str(data_dir))
-    # The data came with it, and the old copy is gone rather than duplicated.
+    # The data moves with it: the checkout's copy is gone, not duplicated.
     assert Path(moved).read_text(encoding="utf-8") == "mis datos"
     assert not (root / "history.json").exists()
     # Second call is a no-op.

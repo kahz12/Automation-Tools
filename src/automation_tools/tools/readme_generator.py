@@ -270,7 +270,8 @@ Final instructions:
     readme_content = ai.generate_text(prompt, system=instruction)
 
     if readme_content:
-        # Clean up potential markdown blocks if AI ignored instructions
+        # Models sometimes wrap the whole README in a ```markdown fence even
+        # though the prompt asks for raw Markdown; unwrap it.
         if readme_content.startswith("```markdown"):
             readme_content = readme_content[11:]
         elif readme_content.startswith("```"):

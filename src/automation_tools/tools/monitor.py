@@ -55,10 +55,10 @@ def _db() -> Iterator[sqlite3.Connection]:
 
     `sqlite3.connect` is itself a context manager, but it only wraps the
     transaction: it commits or rolls back and leaves the connection open, so
-    `with sqlite3.connect(...)` is not the fix it looks like. Every query here
-    used to close by hand after the call that could raise, which leaked the
-    handle whenever one did — on a long-running `--interval` monitor those
-    accumulate for as long as the process lives.
+    `with sqlite3.connect(...)` alone does not close anything. Closing by hand
+    after a query would leak the handle whenever that query raised, and on a
+    long-running `--interval` monitor leaked handles accumulate for as long as
+    the process lives. The `finally` here closes it on every path.
 
     Reads commit too. That is a no-op when no write is pending, and it keeps
     every caller down to one line.
@@ -247,10 +247,10 @@ def extract_ml_item_id(url: str) -> Optional[str]:
     """Extracts the item ID from a MercadoLibre URL.
 
     Every site prefix, not just MCO: MLA (Argentina), MLB (Brazil), MLC
-    (Chile), MLM (Mexico), MLU, MLV, MPE. The old `MC[A-Z]` pattern matched
-    Colombia alone, so every other country silently skipped the official API
-    and fell through to scraping even with a token configured. The dash is
-    optional because /p/ URLs write the id without one.
+    (Chile), MLM (Mexico), MLU, MLV, MPE. A country whose prefix is not
+    matched gets no item id, so it silently skips the official API and falls
+    through to scraping even with a token configured. The dash is optional
+    because /p/ URLs write the id without one.
     """
     match = re.search(r"/((?:ML|MC|MP)[A-Z]-?\d+)", url, re.IGNORECASE)
     return match.group(1).replace("-", "") if match else None
@@ -268,9 +268,10 @@ def check_mercadolibre(url: str, soup: BeautifulSoup, settings: Dict[str, Any], 
 
     # The schema.org price is machine-readable: digits with '.' for decimals
     # and no thousands separator, whatever the page shows. Reading it with the
-    # display separators made one of the two sources wrong for any currency
-    # that writes thousands with '.': COP shows "$ 446.900", and settings that
-    # read that correctly turned a content="446900.00" into 44690000.
+    # display separators would make one of the two sources wrong for any
+    # currency that writes thousands with '.': COP shows "$ 446.900", and
+    # settings that read that correctly would turn content="446900.00" into
+    # 44690000.
     meta = soup.find("meta", {"itemprop": "price"})
     if meta is not None:
         price = _schema_price(str(meta.get("content") or ""))
@@ -322,9 +323,9 @@ def evaluar_alertas(product: Dict[str, Any], precio_actual: float, settings: Dic
     """Evaluates if current price triggers any target price or price drop alerts.
 
     `precio_anterior` is the reading from before this round, and the caller has
-    to fetch it *before* saving the new one. Looking it up in here read back the
-    row that had just been inserted, so every drop came out as 0% and the
-    alert_drop_percent notification could never fire.
+    to fetch it *before* saving the new one. Looking it up in here would read
+    back the row that had just been inserted, so every drop would come out as
+    0% and the alert_drop_percent notification could never fire.
     """
     nombre       = product.get("name", "Product")
     url          = product.get("url", "")
@@ -362,9 +363,9 @@ def evaluar_alertas(product: Dict[str, Any], precio_actual: float, settings: Dic
 def detect_stock(soup: BeautifulSoup, price: Optional[float]) -> Optional[bool]:
     """Heuristic stock state: False on out-of-stock wording, True when there is a price.
 
-    None when neither is there. A missing price usually means the scraper no
-    longer matches the page (a redesign, a captcha), not that the product sold
-    out, and reporting it as out of stock sent a false alert followed by a
+    None when neither is there. A missing price usually means the scraper does
+    not match the page (a redesign, a captcha), not that the product sold out,
+    and reporting it as out of stock would send a false alert followed by a
     false "back in stock" the next time the price was found.
     """
     page_text = soup.get_text(" ", strip=True).lower()
@@ -404,7 +405,7 @@ def evaluar_stock(product: Dict[str, Any], disponible: bool, settings: Dict[str,
 
 # Where MercadoLibre sends automated requests it will not serve. The answer is
 # a 200 that is not the product, so only its address gives it away; without
-# this check the monitor said "Price not detected" and nothing more.
+# this check all the monitor could say is "Price not detected".
 _ML_VERIFICATION_PATH = "/gz/account-verification"
 
 
@@ -420,7 +421,7 @@ def _ml_block_reason(url: str, response: Any) -> Optional[str]:
 
 
 def _explain_ml_block(nombre: str, reason: str, has_token: bool) -> None:
-    """Says why there is no price, and what fixes it."""
+    """Says why there is no price, and what the user can do about it."""
     console.print(f"     [yellow]⚠️  MercadoLibre {reason}.[/yellow]")
     if has_token:
         hint = ("Its API did not return a price either: check that ml_access_token "
@@ -431,6 +432,70 @@ def _explain_ml_block(nombre: str, reason: str, has_token: bool) -> None:
                 "its API instead (see the user guide, Price monitor).")
     console.print(f"     [dim]{hint}[/dim]")
     logger.warning(f"{nombre}: MercadoLibre {reason}")
+
+
+class _NoPrice(Exception):
+    """The product page gave no price and why has already been reported."""
+
+
+def _api_price(url: str, access_token: str) -> Optional[float]:
+    """MercadoLibre's API price, when there is a token for it; None otherwise.
+
+    With a token, MercadoLibre's API goes before the page. It answers when the
+    store blocks scrapers, which is exactly when the page request fails, and
+    the token is meant for that case.
+    """
+    item_id = extract_ml_item_id(url) if "mercadolibre" in url else None
+    if not (item_id and access_token):
+        return None
+    price = cancel.interruptible(lambda: check_mercadolibre_api(item_id, access_token))
+    if price:
+        logger.info(f"ML price via API: {price}")
+    return price
+
+
+def _product_page(url: str, nombre: str, price: Optional[float],
+                  has_token: bool) -> Optional[BeautifulSoup]:
+    """The product page, parsed, or None when it cannot tell anything more.
+
+    With a price already in hand (from the API) the page is only asked for
+    the stock, so failing to get it is not an error. Without one, a page that
+    cannot be read raises _NoPrice once the reason is on screen, and a network
+    error propagates to check_price.
+    """
+    try:
+        response = cancel.interruptible(
+            lambda: requests.get(url, headers=get_headers(), timeout=15)
+        )
+    except requests.RequestException:
+        if price is None:
+            raise
+        return None  # the API already gave the price; the page was only for stock
+
+    blocked = _ml_block_reason(url, response)
+    if blocked:
+        if price is None:
+            _explain_ml_block(nombre, blocked, has_token=has_token)
+            raise _NoPrice
+        # The API gave the price; the page would only have told the stock.
+        logger.info(f"{nombre}: MercadoLibre {blocked}; stock not checked")
+        return None
+    if response.status_code == 200:
+        return BeautifulSoup(response.content, "html.parser")
+    if price is None:
+        console.print(f"     [yellow]⚠️  HTTP {response.status_code}[/yellow]")
+        logger.warning(f"{nombre}: HTTP {response.status_code}")
+        raise _NoPrice
+    return None
+
+
+def _scraped_price(url: str, soup: BeautifulSoup, settings: Dict[str, Any]) -> Optional[float]:
+    """The price read off the page by the scraper for its store, if there is one."""
+    if "mercadolibre" in url:
+        return check_mercadolibre(url, soup, settings)
+    if "amazon" in url:
+        return check_amazon(soup, settings)
+    return None
 
 
 def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
@@ -444,49 +509,13 @@ def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
     console.print(f"  [dim]🔍 Checking:[/dim] {nombre}...")
 
     try:
-        price: Optional[float] = None
-
-        # With a token, MercadoLibre's API goes before the page. It answers
-        # when the store blocks scrapers, which is exactly when the page
-        # request below fails, and the token is meant for that case.
-        item_id = extract_ml_item_id(url) if "mercadolibre" in url else None
-        if item_id and access_token:
-            price = cancel.interruptible(lambda: check_mercadolibre_api(item_id, access_token))
-            if price:
-                logger.info(f"ML price via API: {price}")
-
+        price = _api_price(url, access_token)
         _throttle(url)
+        soup = _product_page(url, nombre, price, has_token=bool(access_token))
 
-        soup: Optional[BeautifulSoup] = None
-        try:
-            response = cancel.interruptible(
-                lambda: requests.get(url, headers=get_headers(), timeout=15)
-            )
-        except requests.RequestException:
-            if price is None:
-                raise
-            response = None  # the API already gave the price; the page was only for stock
-        if response is not None:
-            blocked = _ml_block_reason(url, response)
-            if blocked:
-                if price is None:
-                    _explain_ml_block(nombre, blocked, has_token=bool(access_token))
-                    return
-                # The API gave the price; the page would only have told the stock.
-                logger.info(f"{nombre}: MercadoLibre {blocked}; stock not checked")
-            elif response.status_code == 200:
-                soup = BeautifulSoup(response.content, "html.parser")
-            elif price is None:
-                console.print(f"     [yellow]⚠️  HTTP {response.status_code}[/yellow]")
-                logger.warning(f"{nombre}: HTTP {response.status_code}")
-                return
-
-        # Dispatch to specific scrapers (the ML API, if any, was asked above)
+        # The page's scraper only runs when the API, if any, gave no price.
         if price is None and soup is not None:
-            if "mercadolibre" in url:
-                price = check_mercadolibre(url, soup, settings)
-            elif "amazon" in url:
-                price = check_amazon(soup, settings)
+            price = _scraped_price(url, soup, settings)
 
         # Unknown stock (no page, or no price and no out-of-stock wording)
         # leaves the stored state alone rather than flipping it.
@@ -508,6 +537,8 @@ def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
         guardar_precio(nombre, url, price, moneda)
         evaluar_alertas(product, price, settings, precio_anterior=anterior)
 
+    except _NoPrice:
+        return  # nothing more to check; the reason is already on screen and in the log
     except requests.Timeout:
         console.print(f"     [red]⏱️  Timeout accessing {nombre}[/red]")
         logger.error(f"{nombre}: timeout")

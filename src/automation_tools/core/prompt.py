@@ -7,10 +7,9 @@ import questionary
 #
 # On the command line it is a questionary prompt. Inside the TUI a terminal
 # prompt would fight Textual for the screen, so the app answers with a modal
-# instead. It used to arrange that by overwriting `questionary.confirm` itself,
-# which changed a third-party module for the whole process and stayed changed
-# if anything escaped the restore. The tools ask here now, and only this file
-# knows there is a choice.
+# instead, through a handler it installs with `confirm_backend` for the length
+# of a run. Tools always ask here, never questionary directly, so only this file
+# knows there is a choice and no third-party module has to be patched to make it.
 
 ConfirmFn = Callable[[str, bool], bool]
 

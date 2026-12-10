@@ -87,9 +87,8 @@ def read_exif(img: "Image.Image") -> Dict[Any, Any]:
     """EXIF tags as {tag_id: value}, main IFD plus the Exif sub-IFD.
 
     getexif() is the public API and every image class has it. The private
-    _getexif() used before is only defined on JPEG, TIFF and PNG, so a .bmp
-    raised AttributeError and the read reported an error for a format the
-    tool advertises as supported.
+    _getexif() is only defined on JPEG, TIFF and PNG, so relying on it would
+    raise AttributeError on a .bmp, a format the tool advertises as supported.
     """
     try:
         exif = img.getexif()
@@ -166,7 +165,7 @@ def clean_image_exif(filepath: str, out_path: Optional[str] = None) -> Optional[
             # getdata() is deprecated for removal in Pillow 14.
             clean = Image.frombytes(img.mode, img.size, img.tobytes())
             # In P/PA mode the pixels are palette indexes, so copying them into
-            # a blank image without also copying the palette rendered every
+            # a blank image without also copying the palette would render every
             # colour as entry 0, i.e. a black picture.
             if img.mode in ("P", "PA"):
                 palette = img.getpalette()

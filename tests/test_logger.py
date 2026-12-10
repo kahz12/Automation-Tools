@@ -39,8 +39,9 @@ def test_print_helpers_do_not_crash():
 
 
 # ── the log file is the entry point's business ──────────────────────────────
-# Importing a tool used to open the log as a side effect, which meant a library
-# import created files and the first module in wins the whole logging config.
+# Importing a tool must not open the log: a library import would then create
+# files, and whichever module was imported first would decide the whole logging
+# config. Only an entry point calls setup_logger.
 
 def test_get_logger_touches_no_files(monkeypatch, tmp_path, data_dir):
     lg = logger.get_logger()
@@ -86,9 +87,9 @@ def _printed(text):
 
 
 @pytest.mark.parametrize("text", [
-    "dups/a [copy].txt",             # used to print as "dups/a .txt"
+    "dups/a [copy].txt",             # a plain rich Console prints "dups/a .txt"
     "[www.site.com] movie.mkv",
-    "/fake/[/x].jpg",                 # used to raise MarkupError
+    "/fake/[/x].jpg",                 # a plain rich Console raises MarkupError
     "[@click(].txt",
     "[/]",                           # a real tag, but with nothing to close
     "[/bold]",

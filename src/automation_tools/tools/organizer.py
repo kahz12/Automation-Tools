@@ -10,8 +10,9 @@ from automation_tools.core.logger import console, print_error, print_step, print
 from automation_tools.core.config import get_downloads_folder, state_path
 from contextlib import suppress
 
-# Define categories and their associated file extensions
-# Note: Keeping Spanish keys to maintain consistency with existing user folders.
+# Category → the extensions that go into it. The keys are the folder names
+# created inside Downloads, so they are user data on disk: renaming one would
+# start a new folder next to the existing one instead of reusing it.
 CATEGORIES = {
     'Imágenes': ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff', '.webp'],  # Images
     'Documentos': ['.pdf', '.doc', '.docx', '.txt', '.xls', '.xlsx', '.ppt', '.pptx', '.odt', '.ods', '.odp'],  # Documents
@@ -192,10 +193,10 @@ def undo_from_file(history_path: str) -> bool:
         except OSError as e:
             print_error(f"Error reverting {src}: {e}")
 
-    # Keep a partially completed history so a later undo can retry the moves
-    # that were blocked by missing files or destination collisions.  Removing
-    # it after the first successful move used to make the remaining moves
-    # impossible to recover through the tool.
+    # A partially reverted history stays on disk, so a later undo can retry
+    # the moves that were blocked by missing files or destination collisions.
+    # Deleting it before every move is back would leave the rest with no way
+    # back through the tool.
     if reverted == len(moves):
         with suppress(OSError):
             # Delete history only after every recorded move was reverted.

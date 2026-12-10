@@ -17,7 +17,7 @@ def test_is_playlist():
     "https://youtu.be/abc?list=PLxyz",
 ])
 def test_a_video_playing_inside_a_playlist_is_just_the_video(url):
-    """A Mix link (list=RD...) used to download the endless Mix instead."""
+    """A link to a video playing in a Mix (list=RD...) gets that video, not the endless Mix."""
     assert yt._is_playlist(url) is False
     assert yt._in_a_playlist(url) is True
 
@@ -34,7 +34,7 @@ def _archive(cmd):
 
 
 def test_video_and_audio_keep_separate_download_archives(monkeypatch, tmp_path):
-    """One shared archive made the MP3 of an already downloaded video a no-op."""
+    """With one shared archive the MP3 of an already downloaded video would be a no-op."""
     captured = _capture(monkeypatch, tmp_path)
     yt.run_youtube_downloader("https://youtu.be/abc", mode="video")
     video = _archive(captured["cmd"])
@@ -75,6 +75,6 @@ def test_video_command_uses_no_playlist(monkeypatch, tmp_path):
 
 
 def test_a_malformed_host_is_invalid_rather_than_a_crash():
-    """urlparse raises on these, which used to take the whole TUI down."""
+    """urlparse raises on these, and an uncaught raise would take the whole TUI down."""
     assert yt.normalize_youtube_url("https://[x") is None
     assert yt.normalize_youtube_url("[/x] ' {}") is None

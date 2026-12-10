@@ -134,10 +134,10 @@ TOOL_INFO: dict[str, tuple[str, str, str]] = {
 def _key_status() -> str:
     """Hero-banner fragment reporting the key for the provider actually in use.
 
-    This read GOOGLE_API_KEY unconditionally and printed "Gemini key", which
-    lied both ways once the AI tools grew past Gemini: it told a correctly
-    configured user they had no key, and told someone whose provider has no key
-    that they were ready, just because a stale Google key was still exported.
+    It checks the selected provider's own variable. Looking at one fixed key
+    instead would be wrong both ways: it would tell a correctly configured user
+    they had no key, and tell someone whose provider has no key that they were
+    ready, just because another provider's key happened to be exported.
     """
     try:
         spec = PROVIDERS[resolve_name()]
@@ -310,9 +310,10 @@ Footer {
         Binding("escape", "handle_escape", "Quit", show=False),
     ]
 
-    # The home screen's keys. Bound on the app, they also fired on top of a
-    # tool: "q" with a switch, radio list or button focused closed everything,
-    # in the middle of a run too, and the footer advertised them there.
+    # The home screen's keys. They are bound on the app, so `check_action`
+    # keeps them to the home screen: on top of a tool, "q" with a switch, radio
+    # list or button focused would otherwise close everything, even mid-run,
+    # and the footer would advertise them there.
     _HOME_ONLY_ACTIONS = frozenset({"quit_app", "focus_search", "handle_escape"})
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> Optional[bool]:
@@ -387,8 +388,9 @@ Footer {
     def _relayout(self, width: Optional[int] = None) -> None:
         # A Resize can arrive before compose finishes (or during teardown);
         # bail out quietly if the widgets aren't in the DOM yet.
-        # The home screen sits at the bottom of the stack; `self.query` only
-        # sees the screen on top, so a resize during a tool went unnoticed.
+        # The home screen sits at the bottom of the stack and `self.query` only
+        # sees the screen on top, so the widgets are looked up on the home
+        # screen itself; otherwise a resize while a tool is open would be lost.
         try:
             home = self.screen_stack[0]
             hero = home.query_one("#hero", Static)

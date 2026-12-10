@@ -1,4 +1,4 @@
-"""Regression tests for the TUI execution view's progress/cancel contract."""
+"""Tests for the TUI execution view's progress/cancel contract."""
 
 import threading
 import time
@@ -114,7 +114,7 @@ def test_a_tool_that_succeeds_ends_in_done():
 
 
 def test_an_exception_that_looks_like_markup_cannot_take_the_app_down():
-    """It reached rich as markup, the handler itself raised, and the TUI died."""
+    """Its message reaches rich as markup; if the handler raised on it, the TUI would die."""
     def explode():
         raise ValueError("bad value [/oops] and data[/]")
 
@@ -143,7 +143,7 @@ def test_a_confirm_message_is_shown_as_written():
 
 
 def test_a_question_asked_after_cancel_stops_the_tool_instead_of_answering():
-    """The renamer asks with default=True: Cancel used to apply the renames."""
+    """The renamer asks with default=True, so answering a cancel with the default would rename."""
     planning = threading.Event()
     proceed = threading.Event()
     seen = {}
@@ -196,7 +196,7 @@ def test_cancelling_an_open_question_closes_it_and_stops_the_tool():
 def test_cancelling_the_vault_at_its_question_encrypts_nothing(tmp_path, monkeypatch):
     """A declined "delete the originals?" only keeps them, and carries on.
 
-    So answering that question "no" on a cancel would have gone straight on to
+    So answering that question "no" on a cancel would go straight on to
     encrypt the whole folder after the user asked it to stop.
     """
     from automation_tools.tools import vault
@@ -287,7 +287,7 @@ def test_a_cooperative_tool_is_reported_as_canceled():
 
 
 def test_the_continuous_monitor_can_be_cancelled_and_left(monkeypatch):
-    """It looped forever: Cancel did nothing and BACK stayed disabled."""
+    """It loops until stopped, so Cancel has to stop it and re-enable BACK."""
     from automation_tools.tools import monitor
 
     monkeypatch.setattr(monitor, "run_price_monitor_job", lambda: True)
@@ -331,7 +331,7 @@ def test_quitting_mid_run_tells_the_tool_to_stop():
 
 
 def test_printed_lines_do_not_move_a_bar_with_a_real_total():
-    """Each output line ticked the bar, so it ran ahead of the actual work."""
+    """Once a tool reports a real total, printed lines must not tick the bar ahead of the work."""
     def tool(progress_callback):
         progress_callback(current=1, total=10, message="1 of 10")
         for _ in range(5):

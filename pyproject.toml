@@ -7,16 +7,17 @@ name = "automation-tools"
 version = "1.0.0"
 description = "A unified command-line toolkit of Python utilities for everyday automation."
 readme = "README.md"
-# PEP 639: SPDX expression plus license-files (setuptools>=77). The old table
-# form stops building on 2027-02-18.
+# PEP 639: SPDX expression plus license-files (setuptools>=77). setuptools
+# deprecates the `license = {text = ...}` table form and stops building it on
+# 2027-02-18.
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ale", email = "ale12dev@gmail.com" }]
 keywords = ["automation", "cli", "tui", "textual", "ai", "llm", "files"]
 
-# 3.11 is the floor: Pillow 13 (which fixes several critical CVEs in its image
-# decoders) and soupsieve 4 require it, and Python 3.10 reached end of life in
-# October 2026.
+# 3.11 is the floor: Pillow 13 (the first release with patched image decoders,
+# see the Pillow pin below) and soupsieve 4 require it, and Python 3.10 reached
+# end of life in October 2026.
 requires-python = ">=3.11"
 
 classifiers = [
@@ -45,8 +46,8 @@ dependencies = [
     "pypdf>=4,<7",
     "fpdf2>=2.7,<3",
     "python-dotenv>=1,<2",
-    # 13.0 fixes heap overflows in the TIFF, JPEG and FlashPix decoders
-    # (CVE-2026-112393 and others) that 12.x never received.
+    # The 12.x line has heap overflows in its TIFF, JPEG and FlashPix decoders
+    # (CVE-2026-112393 and others) and gets no patch for them; 13.0 has none.
     "Pillow>=13,<14",
     # converter --from-pdf. Still needs the Poppler binaries at run time.
     "pdf2image>=1.16,<2",

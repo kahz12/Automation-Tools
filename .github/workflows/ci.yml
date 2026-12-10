@@ -23,8 +23,9 @@ jobs:
         # where that claim breaks, so it has to be tested somewhere other than
         # ubuntu.
         #
-        # 3.11 is the real floor: Pillow 13 (security fixes) and soupsieve 4
-        # require it, and Python 3.10 reached end of life in October 2026.
+        # 3.11 is the real floor: Pillow 13 (the first release with patched
+        # image decoders) and soupsieve 4 require it, and Python 3.10 reached
+        # end of life in October 2026.
         os: [ubuntu-latest]
         python-version: ["3.11", "3.12", "3.13"]
         include:

@@ -34,7 +34,7 @@ class RenamerScreen(ToolScreen):
                 yield RadioButton("Keep them, continue after the highest number",
                                   id="rb-seq-continue", value=True)
                 yield RadioButton("Renumber every file from 1", id="rb-seq-restart")
-        # Fecha section
+        # Date section (mode "fecha")
         with Vertical(id="sec-fecha", classes="sub-section"):
             yield Label("Date format (%Y year, %m month, %d day, %H hour, %M minute):",
                         classes="field-label")

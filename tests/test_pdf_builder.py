@@ -285,7 +285,7 @@ def _note(tmp_path):
 
 
 def test_an_existing_pdf_is_kept_when_nobody_confirms(tmp_path, monkeypatch):
-    """report.docx -> report.pdf used to replace a signed report.pdf silently."""
+    """report.docx -> report.pdf must not silently replace a signed report.pdf."""
     src = _note(tmp_path)
     signed = tmp_path / "report.pdf"
     signed.write_bytes(b"%PDF-signed")

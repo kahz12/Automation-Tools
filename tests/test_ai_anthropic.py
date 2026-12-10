@@ -55,7 +55,7 @@ def test_does_not_claim_audio(claude):
 
 
 def test_every_call_carries_max_tokens(claude):
-    """The Messages API rejects requests without it, so this must never regress."""
+    """The Messages API rejects any request without max_tokens."""
     claude.generate_text("hola")
     assert claude._fake.messages.calls[0]["max_tokens"] == SPEC.max_tokens
 

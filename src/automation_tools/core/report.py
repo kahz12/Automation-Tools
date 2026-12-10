@@ -5,10 +5,9 @@ from typing import Any, Dict, Iterable, Sequence
 
 from automation_tools.core.logger import print_error, print_success
 
-# Writing a CSV report was copied into four tools, each with its own idea of
-# which errors to catch and what to say afterwards. One of them caught bare
-# Exception, the others OSError; the messages had drifted apart. This is the
-# one shared implementation that can be evolved without divergent behavior.
+# The CSV and JSON report writers every tool shares, so they all catch the same
+# errors, guard against the same spreadsheet formula injection, and tell the
+# user the same thing when a report cannot be written.
 
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")

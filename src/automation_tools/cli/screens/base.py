@@ -2,8 +2,7 @@
 and the confirm modal.
 
 The 25 tool screens live beside this file, grouped the way the menu
-groups them. They were all in one 2356-line module until it stopped
-being navigable.
+groups them.
 """
 from __future__ import annotations
 
@@ -414,9 +413,10 @@ class ExecutionScreen(Screen):
         self._cancel_event = threading.Event()
         self._output_lines = 0
         self._tool_reports_progress = False
-        # Optional hooks are injected only when the callable explicitly
-        # declares them.  This preserves every existing tool signature and
-        # avoids sending internal arguments to wrappers accepting **kwargs.
+        # Optional hooks are passed only to a callable that names them in its
+        # signature, so a tool that does not use them needs no extra
+        # parameters, and a wrapper that takes **kwargs is never handed
+        # internal arguments it would forward blindly.
         self._fn_params: Any = {}
         # Builtins and C callables have no inspectable signature.
         with suppress(TypeError, ValueError):
@@ -783,8 +783,8 @@ class ToolScreen(Screen):
         """A whole-number field, clamped to [low, high]; empty means `default`.
 
         None, with the reason shown on the form, when it is not a number.
-        Falling back to the default instead ran the tool with a value nobody
-        typed: "1O0" MB (a letter O) quietly became 100.
+        Falling back to the default instead would run the tool with a value
+        nobody typed: "1O0" MB (a letter O) would quietly become 100.
         """
         raw = inp.value.strip()
         if not raw:

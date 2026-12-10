@@ -145,8 +145,8 @@ Strict Rules:
         translated_parts.append(lead + result)
 
     # Straight concatenation: each part already carries the whitespace that
-    # separated it from the one before. Joining on "\n" instead collapsed every
-    # paragraph break the split had consumed.
+    # separated it from the one before. Joining on "\n" instead would collapse
+    # every paragraph break the split had consumed.
     translation = "".join(translated_parts)
 
     # Preview the translation in the terminal.

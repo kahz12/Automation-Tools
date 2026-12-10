@@ -47,8 +47,8 @@ def test_a_cop_price_reads_right_from_every_source(html):
     """MercadoLibre Colombia shows "$ 446.900".
 
     With one pair of separators for both sources, either the displayed amount
-    came out as 446.9 (a false "target reached") or a decimal schema price as
-    44690000. The schema price no longer depends on the display separators.
+    would come out as 446.9 (a false "target reached") or a decimal schema price
+    as 44690000, so the schema price is read without the display separators.
     """
     soup = BeautifulSoup(html, "html.parser")
     assert monitor.check_mercadolibre("https://x", soup, COP) == 446900.0
@@ -291,7 +291,7 @@ def _said(capsys):
 
 
 def test_the_verification_page_is_explained_and_changes_nothing(monkeypatch, tmp_path, capsys):
-    """It arrives as a 200, so it used to end in a bare "Price not detected"."""
+    """It arrives as a 200, so only its address tells it apart from a product page."""
     sent = _offline_check(monkeypatch, tmp_path, VERIFICATION)
     monitor.save_stock(ML_PRODUCT["url"], True)
 
@@ -331,3 +331,62 @@ def test_a_refusal_from_another_store_is_still_a_plain_http_error(monkeypatch, t
     said = _said(capsys)
     assert "HTTP 403" in said
     assert "ml_access_token" not in said
+
+
+# ── check_price: failures around the page request ────────────────────────────
+def _page_raises(monkeypatch, error):
+    def get(*a, **k):
+        raise error
+    monkeypatch.setattr(monitor.requests, "get", get)
+
+
+def test_a_timeout_is_reported_and_records_nothing(monkeypatch, tmp_path, capsys):
+    _offline_check(monkeypatch, tmp_path, None)
+    _page_raises(monkeypatch, monitor.requests.Timeout("slow"))
+
+    monitor.check_price(ML_PRODUCT, SETTINGS)
+
+    assert "Timeout accessing Keyboard" in _said(capsys)
+    assert monitor.obtener_ultimo_precio(ML_PRODUCT["url"]) is None
+
+
+def test_the_api_price_survives_a_page_that_cannot_be_reached(monkeypatch, tmp_path):
+    _offline_check(monkeypatch, tmp_path, None, api_price=950.0)
+    _page_raises(monkeypatch, monitor.requests.ConnectionError("refused"))
+    monitor.save_stock(ML_PRODUCT["url"], True)
+
+    monitor.check_price(ML_PRODUCT, dict(SETTINGS, ml_access_token="token"))
+
+    assert monitor.obtener_ultimo_precio(ML_PRODUCT["url"]) == 950.0
+    assert monitor.get_last_stock(ML_PRODUCT["url"]) is True, "stock unknown without the page"
+
+
+def test_the_api_price_survives_a_server_error(monkeypatch, tmp_path):
+    _offline_check(monkeypatch, tmp_path, _Response(500), api_price=950.0)
+
+    monitor.check_price(ML_PRODUCT, dict(SETTINGS, ml_access_token="token"))
+
+    assert monitor.obtener_ultimo_precio(ML_PRODUCT["url"]) == 950.0
+
+
+def test_a_store_without_a_scraper_reports_no_price(monkeypatch, tmp_path, capsys):
+    product = {"name": "Thing", "url": "https://shop.example/item"}
+    _offline_check(monkeypatch, tmp_path, _Response(200, b"<p>$ 10</p>", url=product["url"]))
+
+    monitor.check_price(product, SETTINGS)
+
+    assert "Price not detected" in _said(capsys)
+    assert monitor.obtener_ultimo_precio(product["url"]) is None
+
+
+def test_a_scraper_that_crashes_is_reported_not_raised(monkeypatch, tmp_path, capsys):
+    product = {"name": "Book", "url": "https://www.amazon.com/dp/B000"}
+    _offline_check(monkeypatch, tmp_path, _Response(200, b"<p>x</p>", url=product["url"]))
+
+    def explode(*a, **k):
+        raise RuntimeError("parser exploded")
+    monkeypatch.setattr(monitor, "check_amazon", explode)
+
+    monitor.check_price(product, SETTINGS)
+
+    assert "Error: parser exploded" in _said(capsys)

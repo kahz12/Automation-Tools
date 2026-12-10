@@ -57,8 +57,8 @@ def _is_playlist(url: str) -> bool:
 
     `watch?v=ID&list=...` (and `youtu.be/ID?list=...`) is what the address bar
     and the share button give while a playlist or a Mix plays. Reading those
-    as the playlist turned "download this video" into dozens of downloads, and
-    a Mix (list=RD...) never ends. They get the one video; --playlist, or the
+    as the playlist would turn "download this video" into dozens of downloads,
+    and a Mix (list=RD...) never ends. They get the one video; --playlist, or the
     playlist switch in the menu, asks for the whole list.
     """
     host, query = _query(url)
@@ -70,10 +70,11 @@ def _is_playlist(url: str) -> bool:
 def _archive_name(mode: str) -> str:
     """Download-archive file for `mode`.
 
-    yt-dlp records a video id once it is done, whatever was downloaded. One
-    shared file meant the MP3 of a video fetched earlier was skipped as
-    "already downloaded", and the run still reported success. Video keeps the
-    original name so existing archives go on working.
+    yt-dlp records a video id once it is done, whatever was downloaded, so
+    each mode needs its own file: with one shared archive the MP3 of a video
+    fetched earlier would be skipped as "already downloaded" while the run
+    still reported success. Video keeps the plain `.yt_archive.txt` name, so
+    archives already on disk go on working.
     """
     return ".yt_archive.txt" if mode == "video" else f".yt_archive_{mode}.txt"
 

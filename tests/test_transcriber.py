@@ -1,9 +1,10 @@
-"""Tests for the A/V Transcriber, now driven through the provider registry.
+"""Tests for the A/V Transcriber, which is driven through the provider registry.
 
-The upload/polling logic that used to live here now lives in `ai/gemini.py`
-(GeminiProvider.transcribe) and is covered by `tests/test_ai_gemini.py`. These
-tests only exercise the transcriber's own orchestration: asking the registry
-for an AUDIO provider, forwarding the mode, and handling failure.
+Uploading and polling belong to each provider (for Gemini,
+`GeminiProvider.transcribe`, covered by `tests/test_ai_gemini.py`). These tests
+only exercise the transcriber's own orchestration: asking the registry for an
+AUDIO provider, forwarding the mode, cleaning up the output, and handling
+failure.
 """
 import pytest
 
@@ -75,11 +76,10 @@ def test_returns_false_for_a_missing_file(tmp_path):
 
 
 def test_reports_a_provider_error(tmp_path, monkeypatch, capsys):
-    """The successor to the pre-migration 'no client' test.
+    """get_provider raises when no provider can do the job.
 
-    get_provider can now raise instead of returning something falsy; that
-    path must be reported to the user and turned into a False return, same
-    as ocr.run_ocr's twin branch (tests/test_ocr.py::
+    That has to be reported to the user and turned into a False return, the
+    same as ocr.run_ocr's twin branch (tests/test_ocr.py::
     test_run_ocr_reports_a_provider_error).
     """
     from automation_tools.ai.base import CapabilityError
@@ -96,9 +96,9 @@ def test_reports_a_provider_error(tmp_path, monkeypatch, capsys):
 
 
 def test_strips_srt_markdown_fences(tmp_path, fake_provider):
-    """transcriber.py:42-47 is live and unchanged by the migration.
+    """Models often wrap an SRT answer in a ``` fence; it must not reach the file.
 
-    A regression here would silently corrupt every SRT file the tool writes.
+    A fence left in would silently corrupt every SRT file the tool writes.
     """
     stub, _calls = fake_provider
     stub.text = "```srt\n1\n00:00:00,000 --> 00:00:01,000\nhola\n```"

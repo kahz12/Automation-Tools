@@ -77,8 +77,8 @@ class AIProvider(Protocol):
     """The contract the five AI tools program against.
 
     Every method returns None on failure, having already reported the problem
-    on the console. That preserves the behaviour the tools were written against,
-    so their error handling did not change when providers became pluggable.
+    on the console. A tool only has to check for None: it never sees a
+    provider-specific exception, whichever provider is behind the call.
 
     Adapters only implement the methods their provider supports; the registry
     guarantees nobody reaches an unsupported one.

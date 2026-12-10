@@ -134,9 +134,9 @@ def test_transcribe_reports_a_failed_upload(provider, tmp_path):
 
 def test_transcribe_returns_none_when_the_upload_itself_raises(provider, tmp_path):
     """Distinct from test_transcribe_reports_a_failed_upload: here `upload()`
-    raises (e.g. a network error) rather than returning a FAILED-state file.
-    Nothing else touches `.files.upload`, so this branch (gemini.py:96-100)
-    was previously unexecuted anywhere in the suite.
+    raises (a network error, say) rather than returning a FAILED-state file,
+    which takes a different branch of `GeminiProvider.transcribe`. This is the
+    only test that makes `.files.upload` itself fail.
     """
     def boom(file):
         raise RuntimeError("network down")
@@ -149,10 +149,10 @@ def test_transcribe_returns_none_when_the_upload_itself_raises(provider, tmp_pat
 
 
 def test_transcribe_gives_up_when_the_api_keeps_failing(provider, tmp_path):
-    """Persistent polling errors must terminate too; this used to hang
-    forever before `_wait_for_active` learned to catch and keep going
-    (gemini.py:137-138: except Exception -> print_warning -> keep polling,
-    until the deadline). Regression guard for the timeout boundary.
+    """Polling that keeps failing must still end at the deadline.
+
+    `_wait_for_active` reports a failed poll and tries again on the next tick,
+    so without the deadline a persistent error would keep it polling forever.
     """
     def always_raises(name):
         raise RuntimeError("network down")

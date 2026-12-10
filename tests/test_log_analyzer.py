@@ -138,7 +138,7 @@ def test_returns_false_when_the_report_cannot_be_written(tmp_path):
     ) is False
 
 
-# ── the actual defect ───────────────────────────────────────────────────────
+# ── memory use ─────────────────────────────────────────────────────────────────
 def test_memory_does_not_grow_with_the_number_of_matches(tmp_path):
     """A log with many matches must not be buffered whole in memory."""
     log = tmp_path / "big.log"

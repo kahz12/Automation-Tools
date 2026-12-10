@@ -55,8 +55,8 @@ from automation_tools.core.logger import (
 # batch while guaranteeing that no two files ever share an AES key, which is
 # what GCM needs to stay safe.
 #
-# Files written by the previous format (ATVAULT1: PBKDF2 + Fernet) are still
-# decrypted, so an existing vault keeps working after the upgrade.
+# Files in the older ATVAULT1 format (PBKDF2 + Fernet) can still be decrypted,
+# so vaults made with it keep opening. Encryption always writes ATVAULT2.
 
 AUTH_ERRORS: Tuple[type[BaseException], ...]
 try:
@@ -416,10 +416,10 @@ def _decrypt_v2(handle: BinaryIO, header: bytes, password: str,
 
 def _decrypt_v1(raw: bytes, password: str, out: BinaryIO,
                 key_cache: Dict[tuple, bytes]) -> None:
-    """Reads a file written by the old PBKDF2 + Fernet format.
+    """Reads a file in the older ATVAULT1 format (PBKDF2 + Fernet).
 
-    Fernet has no streaming API, so this one holds the file in memory. New
-    files do not go through here.
+    Fernet has no streaming API, so this one holds the file in memory. Only
+    decryption comes through here: encryption always writes ATVAULT2.
     """
     if len(raw) < V1_HEADER_LEN:
         raise ValueError("not a vault file (missing header)")

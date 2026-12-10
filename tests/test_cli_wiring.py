@@ -1,4 +1,4 @@
-"""Structural regression guards for the TUI wiring.
+"""Structural checks for the TUI wiring.
 
 These catch the kind of mistakes that only blow up at runtime: a menu entry
 with no screen, a screen calling a tool function that doesn't exist, etc.

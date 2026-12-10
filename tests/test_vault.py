@@ -127,7 +127,7 @@ def test_two_files_never_share_a_key_or_a_nonce(tmp_path):
 
 
 def test_old_format_files_still_decrypt(tmp_path):
-    """A vault encrypted before the scrypt/GCM upgrade must keep opening."""
+    """A file in the older ATVAULT1 format (PBKDF2 + Fernet) must keep opening."""
     salt = b"0123456789abcdef"
     iterations = 1000
     key = base64.urlsafe_b64encode(

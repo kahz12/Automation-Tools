@@ -42,8 +42,8 @@ def test_clean_image_exif(tmp_path, make_image):
 def test_clean_image_exif_keeps_the_pixels_in_every_mode(tmp_path, mode):
     """Stripping metadata rewrites the pixels, so it must not change them.
 
-    P mode is the one that used to come out black: the palette lives outside
-    the pixel data, so copying only the indexes loses every colour.
+    P mode is the one that comes out black if done naively: the palette lives
+    outside the pixel data, so copying only the indexes loses every colour.
     """
     base = Image.new("RGB", (24, 18))
     base.putdata([((x * 7) % 256, (y * 11) % 256, (x + y) % 256)

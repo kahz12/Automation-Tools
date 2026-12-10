@@ -1,11 +1,11 @@
 """The FLAC authenticity checker must not cry wolf.
 
-The expensive regression here is not a missed transcode, it is a false
+The expensive mistake here is not a missed transcode, it is a false
 accusation: a genuinely lossless recording that happens to be quiet, old or
 sparsely mixed rolls off in the treble, and a naive "how far did the level
-drop" test convicts it. That failure mode occurred during development — a lossless
-file lowpassed at 11 kHz was reported as an MP3 — so the shape tests below
-pin the distinction between a codec wall and an ordinary roll-off.
+drop" test convicts it. By that measure a lossless file lowpassed at 11 kHz
+looks like an MP3, so the shape tests below pin the distinction between a
+codec wall and an ordinary roll-off.
 
 The pure-logic tests run everywhere. The ones that need ffmpeg build their own
 FLACs and skip where the binary is absent, so the CI matrix stays green on
@@ -159,7 +159,7 @@ def test_a_wall_needs_more_than_one_big_step_to_be_wide_enough():
 
 
 def test_a_gradual_roll_off_is_not_a_cutoff():
-    """The regression this file exists for.
+    """The case this file exists for.
 
     These are the measured levels of a genuinely lossless recording lowpassed
     at 11 kHz. The total drop is over 45 dB — more than any transcode — but it

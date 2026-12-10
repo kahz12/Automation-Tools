@@ -587,3 +587,52 @@ def test_screen_rejects_bad_input_without_running(monkeypatch, url, limit, cooki
     kwargs, error, _ = _drive_screen(monkeypatch, fill)
     assert kwargs is None
     assert message in error
+
+
+def test_missing_yt_dlp_is_reported(downloads, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "yt_dlp", None)
+    assert ig.run_instagram_downloader("https://www.instagram.com/p/X/") is False
+    assert "pip install yt-dlp" in _out(capsys)
+
+
+def test_a_cookies_file_yt_dlp_cannot_read_is_reported(downloads, fake_ytdlp, capsys):
+    import yt_dlp
+    fake_ytdlp.extract_error = yt_dlp.utils.YoutubeDLError("not a Netscape cookies file")
+    assert ig.run_instagram_downloader("https://www.instagram.com/p/X/") is False
+    assert "not a Netscape cookies file" in _out(capsys)
+
+
+def test_an_empty_answer_from_instagram_is_reported(downloads, fake_ytdlp, capsys):
+    fake_ytdlp.info = None
+    assert ig.run_instagram_downloader("https://www.instagram.com/p/X/") is False
+    assert "Instagram returned nothing" in _out(capsys)
+
+
+def test_a_yt_dlp_error_on_one_item_counts_as_failed(downloads, fake_ytdlp, monkeypatch, capsys):
+    fake_ytdlp.info = CAROUSEL
+    save_image = ig._save_image
+
+    def flaky(ydl, entry, base, cancel_event):
+        if entry["id"] == "c1":
+            raise _DownloadError("yt-dlp gave up")
+        return save_image(ydl, entry, base, cancel_event)
+    monkeypatch.setattr(ig, "_save_image", flaky)
+
+    assert ig.run_instagram_downloader("https://www.instagram.com/p/POST1/") is False
+
+    folder = downloads / "Instagram" / "someone"
+    assert sorted(p.name for p in folder.iterdir()) == ["POST1_2.mp4", "POST1_3.jpg"]
+    assert "1 item(s) could not be downloaded" in _out(capsys)
+
+
+def test_cancel_during_an_item_leaves_no_partial_file(downloads, fake_ytdlp, capsys):
+    fake_ytdlp.info = CAROUSEL
+    cancel = threading.Event()
+
+    assert ig.run_instagram_downloader(
+        "https://www.instagram.com/p/POST1/", cancel_event=cancel,
+        progress_callback=lambda **kw: cancel.set()) is False
+
+    assert "partial file was left out" in _out(capsys)
+    folder = downloads / "Instagram" / "someone"
+    assert not folder.exists() or list(folder.iterdir()) == []
