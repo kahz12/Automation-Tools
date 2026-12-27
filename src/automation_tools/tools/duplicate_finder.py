@@ -1,10 +1,10 @@
 from collections import defaultdict
 import hashlib
 import os
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from automation_tools.core import cancel, fs, prompt
-from automation_tools.core.cli import ArgumentParser, run_cli
+from automation_tools.core import cancel, fs, parallel, prompt
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.fs import human_size
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
 from automation_tools.core.report import export_rows
@@ -13,9 +13,28 @@ from automation_tools.core.result import ToolResult, record_result
 # Default directory and file patterns to exclude from the scan
 DEFAULT_EXCLUDES = [".git", "node_modules", "__pycache__", "venv", ".venv", ".cache"]
 
+_QUICK_SAMPLE_BYTES = 65536
 
-def hash_file(filepath: str, chunk_size: int = 8192) -> Optional[str]:
-    """MD5 of a file, read in chunks. None if it cannot be read."""
+
+def _quick_hash(filepath: str, size: int) -> Optional[str]:
+    """Fast head+tail fingerprint to filter out non-matching same-size large files."""
+    hasher = hashlib.md5(usedforsecurity=False)
+    try:
+        with open(filepath, "rb") as f:
+            cancel.check()
+            hasher.update(f.read(_QUICK_SAMPLE_BYTES))
+            if size > _QUICK_SAMPLE_BYTES * 2:
+                f.seek(size - _QUICK_SAMPLE_BYTES)
+                cancel.check()
+                hasher.update(f.read(_QUICK_SAMPLE_BYTES))
+        return hasher.hexdigest()
+    except OSError as e:
+        print_error(f"Error reading {filepath}: {e}")
+        return None
+
+
+def hash_file(filepath: str, chunk_size: int = 131072) -> Optional[str]:
+    """MD5 of a file, read in 128 KiB streaming chunks. None if it cannot be read."""
     # MD5 only fingerprints file contents to spot duplicates; it protects nothing.
     hasher = hashlib.md5(usedforsecurity=False)
     try:
@@ -32,16 +51,22 @@ def hash_file(filepath: str, chunk_size: int = 8192) -> Optional[str]:
 def find_duplicates(
     directory: str,
     excludes: Optional[List[str]] = None,
+    *,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
 ) -> Dict[str, List[str]]:
-    """Walks `directory` and returns {md5: [paths]} for the files that appear more than once."""
+    """Walks `directory` and returns {md5: [paths]} for the files that appear more than once.
+
+    Uses a 3-stage pipeline (file size → 64 KiB head+tail quick-hash → full MD5)
+    so same-sized multi-GB files with differing headers are eliminated without
+    reading them end to end.
+    """
     patterns = list(DEFAULT_EXCLUDES) + list(excludes or [])
     print_step(f"Searching for duplicates in: [bold]{directory}[/bold]...")
     if patterns:
         console.print(f"[dim]Excluding: {', '.join(patterns)}[/dim]")
 
     hashes: Dict[str, List[str]] = defaultdict(list)
-    # Files with different sizes cannot have identical bytes. Grouping first
-    # avoids reading every large unique file just to discover it has no match.
     candidates: Dict[int, List[str]] = defaultdict(list)
     symlinks: List[str] = []
 
@@ -55,13 +80,40 @@ def find_duplicates(
         except OSError as e:
             print_error(f"Error reading {filepath}: {e}")
 
-    for same_size in candidates.values():
+    # Stage 2: head+tail pre-hash for files > 128 KiB that share a byte size.
+    to_full_hash: List[str] = []
+    for size, same_size in candidates.items():
         if len(same_size) < 2:
             continue
-        for filepath in same_size:
-            file_hash = hash_file(filepath)
-            if file_hash:
-                hashes[file_hash].append(filepath)
+        if size <= _QUICK_SAMPLE_BYTES * 2:
+            to_full_hash.extend(same_size)
+            continue
+        quick_groups: Dict[str, List[str]] = defaultdict(list)
+        quick_results = parallel.map_concurrent(
+            same_size,
+            lambda p, sz=size: (p, _quick_hash(p, sz)),
+            workers=workers,
+        )
+        for fp, qh in quick_results:
+            if qh:
+                quick_groups[qh].append(fp)
+        for group in quick_groups.values():
+            if len(group) >= 2:
+                to_full_hash.extend(group)
+
+    # Stage 3: full streaming hash (optionally concurrent across workers).
+    def _hash_one(fp: str) -> Tuple[str, Optional[str]]:
+        return fp, hash_file(fp)
+
+    for fp, digest in parallel.map_concurrent(
+        to_full_hash,
+        _hash_one,
+        workers=workers,
+        progress_callback=progress_callback,
+        label="Hashing candidates",
+    ):
+        if digest:
+            hashes[digest].append(fp)
 
     if symlinks:
         console.print(f"[dim]🔗 Omitted {len(symlinks)} symlinks (not hashed).[/dim]")
@@ -103,13 +155,17 @@ def run_duplicate_finder(
     auto_delete: bool = False,
     excludes: Optional[List[str]] = None,
     export_path: Optional[str] = None,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
 ) -> bool:
     """Finds duplicates under `directory`, optionally exporting a CSV or deleting them."""
     if not os.path.isdir(directory):
         print_error(f"The directory '{directory}' does not exist.")
         return False
 
-    duplicates = find_duplicates(directory, excludes=excludes)
+    duplicates = find_duplicates(
+        directory, excludes=excludes, workers=workers, progress_callback=progress_callback,
+    )
 
     if not duplicates:
         print_success("No duplicate files found.")
@@ -192,6 +248,8 @@ def main() -> None:
         help="Comma-separated glob patterns to exclude (e.g.: '*.tmp,backup_*')",
     )
     parser.add_argument("--export", help="Export a CSV report of duplicates")
+    parser.add_argument("--workers", type=int_range(1, 16), default=1,
+                        help="Parallel hashing workers (default: 1)")
     args = parser.parse_args()
 
     excludes = [p.strip() for p in args.exclude.split(",")] if args.exclude else None
@@ -199,7 +257,8 @@ def main() -> None:
     def _run() -> bool:
         with prompt.auto_yes(args.yes):
             return run_duplicate_finder(
-                args.directory, args.delete, excludes=excludes, export_path=args.export,
+                args.directory, args.delete, excludes=excludes,
+                export_path=args.export, workers=args.workers,
             )
 
     run_cli(_run)

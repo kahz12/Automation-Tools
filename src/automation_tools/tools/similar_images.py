@@ -4,7 +4,7 @@ from typing import Dict, List, Optional, Tuple
 
 from rich.table import Table
 
-from automation_tools.core import cancel, fs, prompt
+from automation_tools.core import cancel, fs, parallel, prompt
 from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.fs import human_size
 from automation_tools.core.logger import (
@@ -36,7 +36,7 @@ from automation_tools.core.result import ToolResult, record_result
 # imagehash, no C extensions, so it runs the same on Termux as anywhere else.
 
 try:
-    from PIL import Image
+    from PIL import Image, ImageOps
     HAS_PILLOW = True
 except ImportError:
     HAS_PILLOW = False
@@ -73,16 +73,18 @@ class ImageInfo:
 def dhash(path: str, size: int = HASH_SIZE) -> Optional[Tuple[int, int, int]]:
     """Perceptual hash of an image, as (hash, width, height). None if unreadable.
 
-    The image is reduced to (size+1) x size greyscale pixels and each row turns
-    into `size` bits comparing neighbouring brightness. Scaling, re-encoding and
-    a colour-to-grey conversion all leave the result unchanged.
+    Uses ``draft("L", ...)`` before resizing so large JPEGs decode at reduced
+    scale directly inside libjpeg, and ``exif_transpose`` so rotated portrait
+    photos hash identically to transposed exports.
     """
     try:
         with Image.open(path) as img:
             width, height = img.size
-            # tobytes() on mode "L" is one byte per pixel, row-major. getdata()
-            # would do as well but is deprecated from Pillow 14.
-            small = img.convert("L").resize((size + 1, size), Image.Resampling.LANCZOS)
+            # Let JPEG decoders subsample directly to greyscale before full decode.
+            if getattr(img, "format", None) == "JPEG":
+                img.draft("L", (max(size * 4, 32), max(size * 4, 32)))
+            oriented = ImageOps.exif_transpose(img)
+            small = oriented.convert("L").resize((size + 1, size), Image.Resampling.LANCZOS)
             pixels = small.tobytes()
     # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception:
@@ -107,29 +109,40 @@ def scan_images(
     directory: str,
     recursive: bool = True,
     excludes: Optional[List[str]] = None,
+    *,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
 ) -> Tuple[List[ImageInfo], int]:
     """Hashes every supported image under `directory`.
 
     Returns (images, unreadable_count). Symlinks are never followed.
     """
     patterns = list(DEFAULT_EXCLUDES) + list(excludes or [])
-    images: List[ImageInfo] = []
-    unreadable = 0
+    paths = list(fs.walk_files(
+        directory, recursive=recursive, excludes=patterns, extensions=SUPPORTED_EXTENSIONS,
+    ))
 
-    for full in fs.walk_files(directory, recursive=recursive, excludes=patterns,
-                              extensions=SUPPORTED_EXTENSIONS):
+    def _hash_one(full: str) -> Optional[ImageInfo]:
+        cancel.check()
         result = dhash(full)
         if result is None:
-            unreadable += 1
-            continue
+            return None
         bits, width, height = result
         try:
             size = os.path.getsize(full)
         except OSError:
-            unreadable += 1
-            continue
-        images.append(ImageInfo(full, bits, size, width, height))
+            return None
+        return ImageInfo(full, bits, size, width, height)
 
+    hashed = parallel.map_concurrent(
+        paths,
+        _hash_one,
+        workers=workers,
+        progress_callback=progress_callback,
+        label="Hashing images",
+    )
+    images = [info for info in hashed if info is not None]
+    unreadable = len(hashed) - len(images)
     return images, unreadable
 
 
@@ -303,6 +316,8 @@ def run_similar_images(
     excludes: Optional[List[str]] = None,
     export_path: Optional[str] = None,
     apply: bool = False,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
 ) -> bool:
     """Finds near-duplicate images and, with `apply`, deletes the extra copies.
 
@@ -323,7 +338,10 @@ def run_similar_images(
         return False
 
     print_step(f"Hashing images in [bold]{directory}[/bold] (threshold {threshold})…")
-    images, unreadable = scan_images(directory, recursive=recursive, excludes=excludes)
+    images, unreadable = scan_images(
+        directory, recursive=recursive, excludes=excludes,
+        workers=workers, progress_callback=progress_callback,
+    )
     if unreadable:
         print_warning(f"{unreadable} file(s) could not be read as images.")
     if not images:
@@ -423,6 +441,10 @@ def main() -> None:
         "-y", "--yes", action="store_true",
         help="Approve deletion confirmations without prompting.",
     )
+    parser.add_argument(
+        "--workers", type=int_range(1, 16), default=1,
+        help="Parallel hashing workers (default: 1).",
+    )
     args = parser.parse_args()
 
     def _run() -> bool:
@@ -434,6 +456,7 @@ def main() -> None:
                 excludes=args.exclude,
                 export_path=args.export,
                 apply=args.apply,
+                workers=args.workers,
             )
 
     run_cli(_run)

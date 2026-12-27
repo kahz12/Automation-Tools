@@ -1,17 +1,18 @@
 """One adapter for every provider that speaks the OpenAI protocol.
 
-openai, groq, grok, qwen, minimax and deepseek differ only in base_url, key and
-model names, all of which live in the registry rather than here.
+openai, groq, grok, qwen, minimax, deepseek, ollama, and lmstudio differ only
+in base_url, key and model names, all of which live in the registry rather than here.
 """
 from __future__ import annotations
 
 import base64
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from automation_tools.ai.base import Capability, ProviderSpec
 from automation_tools.ai.retry import with_retry
-from automation_tools.core.logger import console, print_error, get_logger
+from automation_tools.core import cancel
+from automation_tools.core.logger import console, get_logger, print_error, print_warning
 
 logger = get_logger()
 
@@ -58,24 +59,66 @@ class OpenAICompatProvider:
                 f"[dim]🧮 Tokens: {total} (prompt {prompt} + output {out}) · {model}[/dim]"
             )
 
-    def _chat(self, messages: List[Dict[str, Any]], model: str) -> Optional[str]:
-        def call():
-            """Sends the chat request and returns the reply text."""
-            response = self._client.chat.completions.create(model=model, messages=messages)
+    def _warn_if_truncated(self, finish_reason: Optional[str], model: str) -> None:
+        if finish_reason == "length":
+            print_warning(
+                f"{self.spec.label} ({model}) reached max output tokens; response may be truncated."
+            )
+
+    def _chat(
+        self,
+        messages: List[Dict[str, Any]],
+        model: str,
+        *,
+        on_chunk: Optional[Callable[[str], None]] = None,
+    ) -> Optional[str]:
+        def call() -> Optional[str]:
+            """Sends the chat request (optionally streaming) and returns the reply text."""
+            req_kwargs: Dict[str, Any] = {"model": model, "messages": messages}
+            if on_chunk is not None:
+                req_kwargs["stream"] = True
+                stream = self._client.chat.completions.create(**req_kwargs)
+                parts: List[str] = []
+                finish_reason: Optional[str] = None
+                for chunk in stream:
+                    cancel.check()
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
+                        continue
+                    delta = getattr(choices[0], "delta", None)
+                    piece = getattr(delta, "content", None) if delta is not None else None
+                    if piece:
+                        parts.append(piece)
+                        on_chunk(piece)
+                    fr = getattr(choices[0], "finish_reason", None)
+                    if fr:
+                        finish_reason = fr
+                self._warn_if_truncated(finish_reason, model)
+                return "".join(parts)
+
+            response = self._client.chat.completions.create(**req_kwargs)
             self._log_usage(response, model)
-            return response.choices[0].message.content
+            choice = response.choices[0]
+            self._warn_if_truncated(getattr(choice, "finish_reason", None), model)
+            return choice.message.content
 
         return with_retry(call, label=self.spec.label)
 
     # ── capabilities ────────────────────────────────────────────────────────
-    def generate_text(self, prompt: str, *, system: Optional[str] = None,
-                      model: Optional[str] = None) -> Optional[str]:
-        """Answers a text prompt, with an optional system message."""
+    def generate_text(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        model: Optional[str] = None,
+        on_chunk: Optional[Callable[[str], None]] = None,
+    ) -> Optional[str]:
+        """Answers a text prompt, with an optional system message and stream callback."""
         messages: List[Dict[str, Any]] = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
-        return self._chat(messages, self._model(Capability.TEXT, model))
+        return self._chat(messages, self._model(Capability.TEXT, model), on_chunk=on_chunk)
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,
                         *, model: Optional[str] = None) -> Optional[str]:
@@ -111,7 +154,7 @@ class OpenAICompatProvider:
         target_model = self._model(Capability.AUDIO, model)
         response_format = "srt" if mode == "srt" else "text"
 
-        def call():
+        def call() -> Any:
             """Uploads the file to the transcription endpoint."""
             with open(filepath, "rb") as handle:
                 return self._client.audio.transcriptions.create(
@@ -121,6 +164,4 @@ class OpenAICompatProvider:
         result = with_retry(call, label=self.spec.label)
         if result is None:
             return None
-        # With response_format srt/text the SDK returns a plain string; with the
-        # default json shape it returns an object carrying `.text`.
         return result if isinstance(result, str) else getattr(result, "text", None)

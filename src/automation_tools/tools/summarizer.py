@@ -4,8 +4,9 @@ import os
 from typing import List, Optional
 
 from automation_tools.ai import AIProviderError, Capability, get_provider
-from automation_tools.core import cancel, fs
-from automation_tools.core.cli import ArgumentParser, run_cli
+from automation_tools.ai.chunking import chunk_text
+from automation_tools.core import cancel, fs, parallel
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.logger import console, print_error, print_step, print_warning
 from automation_tools.core.registry import missing_extra_message
 from automation_tools.core.result import ToolResult, record_result
@@ -52,34 +53,55 @@ def extract_text_from_txt(filepath: str) -> Optional[str]:
         return None
 
 
-def _chunk_text(text: str, max_chars: int = CHUNK_CHARS) -> List[str]:
-    """Splits long text into smaller chunks to fit within AI model limits.
-    Attempts to break text at paragraph or sentence boundaries for better context.
-    """
-    if len(text) <= max_chars:
-        return [text]
-    chunks: List[str] = []
-    remaining = text
-    while len(remaining) > max_chars:
-        # Try to find a clean break point (double newline, newline, or period).
-        cut = remaining.rfind("\n\n", 0, max_chars)
-        if cut < max_chars // 2:
-            cut = remaining.rfind("\n", 0, max_chars)
-        if cut < max_chars // 2:
-            cut = remaining.rfind(". ", 0, max_chars)
-        if cut < max_chars // 2:
-            cut = max_chars
-        chunks.append(remaining[:cut])
-        remaining = remaining[cut:].lstrip("\n")
-    if remaining:
-        chunks.append(remaining)
-    return chunks
+def _chunk_text(text: str, max_chars: Optional[int] = None) -> List[str]:
+    """Splits long text into smaller chunks to fit within AI model limits."""
+    limit = CHUNK_CHARS if max_chars is None else max_chars
+    return chunk_text(text, max_chars=limit, preserve_whitespace=False)
 
 
 def _language_directive(lang: Optional[str]) -> str:
     if lang and lang.strip():
         return f"Respond in {lang.strip()}."
     return "Respond in the same language as the source document."
+
+
+def _reduce_summaries(
+    ai: object,
+    partials: List[str],
+    final_instruction: str,
+    *,
+    max_chars: Optional[int] = None,
+) -> Optional[str]:
+    """Recursively consolidates partial summaries if their combined text exceeds ``max_chars``."""
+    limit = CHUNK_CHARS if max_chars is None else max_chars
+    combined = "\n\n".join(partials)
+    while len(combined) > limit:
+        cancel.check()
+        groups = _chunk_text(combined, max_chars=limit)
+        if len(groups) <= 1:
+            break
+        next_level: List[str] = []
+        for idx, group in enumerate(groups, 1):
+            cancel.check()
+            merged = ai.generate_text(  # type: ignore[attr-defined]
+                f"Partial summaries (group {idx}/{len(groups)}):\n{group}",
+                system=final_instruction,
+            )
+            if merged:
+                next_level.append(merged)
+        if not next_level:
+            return None
+        new_combined = "\n\n".join(next_level)
+        if len(new_combined) >= len(combined):
+            combined = new_combined
+            break
+        combined = new_combined
+
+    cancel.check()
+    return ai.generate_text(  # type: ignore[attr-defined]
+        f"Partial summaries:\n{combined}",
+        system=final_instruction,
+    )
 
 
 def run_summarizer(
@@ -89,13 +111,11 @@ def run_summarizer(
     provider: Optional[str] = None,
     model: Optional[str] = None,
     lang: Optional[str] = None,
+    base_url: Optional[str] = None,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
 ) -> bool:
-    """Orchestrates the summarization workflow, map-reduce style:
-    1. Extracts text from the document.
-    2. Chunks text if it is too long.
-    3. Summarizes each chunk on its own (the map).
-    4. Merges the chunk summaries into the final report (the reduce).
-    """
+    """Orchestrates the summarization workflow, recursive map-reduce style."""
     if not os.path.exists(filepath):
         print_error(f"File '{filepath}' does not exist.")
         return False
@@ -116,8 +136,13 @@ def run_summarizer(
         print_error("Could not extract text from file.")
         return False
 
+    provider_kwargs: dict[str, Optional[str]] = {
+        "name": provider, "api_key": api_key, "model": model,
+    }
+    if base_url:
+        provider_kwargs["base_url"] = base_url
     try:
-        ai = get_provider(Capability.TEXT, name=provider, api_key=api_key, model=model)
+        ai = get_provider(Capability.TEXT, **provider_kwargs)
     except AIProviderError as e:
         print_error(str(e))
         return False
@@ -140,7 +165,6 @@ def run_summarizer(
         f"Preserve titles/sections from the original if identifiable. {lang_note}"
     )
 
-    partials: List[str] = []
     if len(chunks) == 1:
         print_step("Generating summary with AI...")
         summary = ai.generate_text(
@@ -154,29 +178,34 @@ def run_summarizer(
         )
     else:
         print_step(f"Long document: processing {len(chunks)} fragments (map-reduce).")
-        for i, chunk in enumerate(chunks, 1):
-            cancel.check()
+        indexed = list(enumerate(chunks, 1))
+
+        def _summarize_one(pair: tuple[int, str]) -> Optional[str]:
+            i, chunk = pair
             console.print(f"[dim]  • Fragment {i}/{len(chunks)}…[/dim]")
             part = ai.generate_text(
                 f"Fragment {i}/{len(chunks)}:\n{chunk}",
                 system=chunk_instruction,
             )
-            if part:
-                partials.append(f"### Fragment {i}\n{part}")
-            else:
+            if not part:
                 print_warning(f"Could not summarize fragment {i}.")
+                return None
+            return f"### Fragment {i}\n{part}"
 
+        mapped = parallel.map_concurrent(
+            indexed,
+            _summarize_one,
+            workers=workers,
+            progress_callback=progress_callback,
+            label="Summarizing fragments",
+        )
+        partials = [p for p in mapped if p]
         if not partials:
             print_error("No partial summaries were generated.")
             return False
 
-        cancel.check()
         print_step("Consolidating final summary…")
-        combined = "\n\n".join(partials)
-        summary = ai.generate_text(
-            f"Partial summaries:\n{combined}",
-            system=final_instruction,
-        )
+        summary = _reduce_summaries(ai, partials, final_instruction)
 
     if summary:
         console.print(f"\n[cyan]{'='*40}[/cyan]")
@@ -214,6 +243,9 @@ def main() -> None:
     parser.add_argument("--out", help="Save summary to this file")
     parser.add_argument("--provider", help="AI provider (default: $AI_PROVIDER, or gemini)")
     parser.add_argument("--model", help="Override the provider's default model")
+    parser.add_argument("--base-url", help="Custom OpenAI-compatible endpoint URL (or $AI_BASE_URL)")
+    parser.add_argument("--workers", type=int_range(1, 16), default=1,
+                        help="Parallel workers for multi-chunk summarization (default: 1)")
     parser.add_argument("--lang", help="Output language (default: match document language)")
     args = parser.parse_args()
 
@@ -224,6 +256,8 @@ def main() -> None:
         provider=args.provider,
         model=args.model,
         lang=args.lang,
+        base_url=args.base_url,
+        workers=args.workers,
     ))
 
 

@@ -107,6 +107,8 @@ _OPTION_ALIASES: dict[str, tuple[str, ...]] = {
     "--yes": ("--si", "--sí"),
     "--dir": ("--directory", "--directorio"),
     "--undo": ("--deshacer",),
+    "--base-url": ("--url-base",),
+    "--workers": ("--hilos", "--trabajadores"),
 }
 
 

@@ -40,6 +40,7 @@ def test_every_advertised_provider_is_present():
     assert set(registry.PROVIDERS) == {
         "gemini", "openai", "groq", "anthropic",
         "grok", "qwen", "minimax", "deepseek",
+        "ollama", "lmstudio",
     }
 
 

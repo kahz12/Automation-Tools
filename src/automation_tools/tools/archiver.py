@@ -223,14 +223,19 @@ def _detect_format(path: str) -> Optional[str]:
 
 
 def list_archive(archive_path: str) -> List[Tuple[str, int]]:
-    """Returns (name, size) for every regular file inside an archive."""
+    """Returns (name, size) for every regular file inside an archive (streaming tar)."""
     kind = _detect_format(archive_path)
     if kind == "zip":
         with zipfile.ZipFile(archive_path) as zf:
             return [(i.filename, i.file_size) for i in zf.infolist() if not i.is_dir()]
     if kind == "tar":
+        rows: List[Tuple[str, int]] = []
         with tarfile.open(archive_path) as tf:
-            return [(m.name, m.size) for m in tf.getmembers() if m.isfile()]
+            for member in tf:
+                cancel.check()
+                if member.isfile():
+                    rows.append((member.name, member.size))
+        return rows
     raise ValueError("not a recognized zip or tar archive")
 
 
@@ -388,7 +393,7 @@ def extract_archive(
                     _plan(info.filename, info.is_dir(), info.file_size, write_zip_member)
         else:
             with tarfile.open(archive_path) as tf:
-                for m in tf.getmembers():
+                for m in tf:
                     if not (m.isfile() or m.isdir()):
                         skipped.append((m.name, "special member (link/device)"))
                         continue

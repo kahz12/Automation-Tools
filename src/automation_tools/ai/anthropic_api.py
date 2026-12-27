@@ -6,11 +6,11 @@ migration aid rather than something to build on, so this speaks the real API.
 from __future__ import annotations
 
 import base64
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from automation_tools.ai.base import Capability, CapabilityError, ProviderSpec
 from automation_tools.ai.retry import with_retry
-from automation_tools.core.logger import console, get_logger
+from automation_tools.core.logger import console, get_logger, print_warning
 
 logger = get_logger()
 
@@ -28,12 +28,17 @@ class AnthropicProvider:
         self.spec = spec
         self.capabilities = spec.capabilities
         self._model_override = model
-        self._client = self._make_client(api_key)
+        if spec.base_url:
+            self._client = self._make_client(api_key, spec.base_url)
+        else:
+            self._client = self._make_client(api_key)
 
     @staticmethod
-    def _make_client(api_key: str) -> Any:
+    def _make_client(api_key: str, base_url: Optional[str] = None) -> Any:
         """Split out so tests can substitute a double without touching the SDK."""
         import anthropic
+        if base_url:
+            return anthropic.Anthropic(api_key=api_key, base_url=base_url)
         return anthropic.Anthropic(api_key=api_key)
 
     def _model(self, capability: Capability, override: Optional[str] = None) -> str:
@@ -57,13 +62,17 @@ class AnthropicProvider:
                 f"[dim]🧮 Tokens: {total} (prompt {prompt} + output {out}) · {model}[/dim]"
             )
 
-    def _message(self, blocks: List[Dict[str, Any]], model: str,
-                 system: Optional[str] = None) -> Optional[str]:
-        def call():
+    def _message(
+        self,
+        blocks: List[Dict[str, Any]],
+        model: str,
+        system: Optional[str] = None,
+        on_chunk: Optional[Callable[[str], None]] = None,
+    ) -> Optional[str]:
+        def call() -> str:
             """Sends the message request and returns the reply text."""
             kwargs: Dict[str, Any] = {
                 "model": model,
-                # Mandatory on this API, unlike OpenAI's.
                 "max_tokens": self.spec.max_tokens,
                 "messages": [{"role": "user", "content": blocks}],
             }
@@ -71,20 +80,35 @@ class AnthropicProvider:
                 kwargs["system"] = system
             response = self._client.messages.create(**kwargs)
             self._log_usage(response, model)
-            return "".join(
+            if getattr(response, "stop_reason", None) == "max_tokens":
+                print_warning(
+                    f"Anthropic ({model}) reached max_tokens ({self.spec.max_tokens}); "
+                    "response may be truncated."
+                )
+            text = "".join(
                 b.text for b in response.content if getattr(b, "type", None) == "text"
             )
+            if on_chunk is not None and text:
+                on_chunk(text)
+            return text
 
         return with_retry(call, label=self.spec.label)
 
     # ── capabilities ────────────────────────────────────────────────────────
-    def generate_text(self, prompt: str, *, system: Optional[str] = None,
-                      model: Optional[str] = None) -> Optional[str]:
+    def generate_text(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        model: Optional[str] = None,
+        on_chunk: Optional[Callable[[str], None]] = None,
+    ) -> Optional[str]:
         """Answers a text prompt, with an optional system message."""
         return self._message(
             [{"type": "text", "text": prompt}],
             self._model(Capability.TEXT, model),
             system=system,
+            on_chunk=on_chunk,
         )
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,

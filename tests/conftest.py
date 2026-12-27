@@ -27,6 +27,8 @@ def _isolate_provider_env(monkeypatch):
     from automation_tools.ai.registry import PROVIDERS
 
     monkeypatch.delenv("AI_PROVIDER", raising=False)
+    monkeypatch.delenv("AI_BASE_URL", raising=False)
+    monkeypatch.delenv("AI_MODEL", raising=False)
     for spec in PROVIDERS.values():
         monkeypatch.delenv(spec.env_key, raising=False)
 

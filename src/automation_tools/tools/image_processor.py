@@ -2,10 +2,11 @@ from contextlib import suppress
 import os
 from typing import Any, Optional, Tuple
 
-from automation_tools.core import cancel, fs
+from automation_tools.core import cancel, fs, parallel
 from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.fs import human_size
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
+from automation_tools.core.result import ToolResult, record_result
 
 # Bulk operations over a single image or a whole folder, built only on Pillow
 # so it runs the same on Linux, Windows and Termux/Android (no extra binaries):
@@ -206,6 +207,8 @@ def run_batch_image_processor(
     wm_position: str = "bottom-right",
     wm_opacity: int = 50,
     recursive: bool = False,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
 ) -> bool:
     """Core workflow for the batch image processor.
 
@@ -247,9 +250,9 @@ def run_batch_image_processor(
     labels = {"resize": "Resizing", "compress": "Compressing", "watermark": "Watermarking"}
     print_step(f"{labels[operation]} {len(files)} image(s) → [bold]{out_dir}[/bold]")
 
-    success = 0
-    total_in = 0
-    total_out = 0
+    # Pre-resolve output destinations and create subdirectories before spawning
+    # worker threads so each worker has a deterministic, collision-free target.
+    tasks: list[Tuple[str, str]] = []
     for filepath in files:
         cancel.check()
         filename = os.path.basename(filepath)
@@ -268,15 +271,33 @@ def run_batch_image_processor(
         if os.path.abspath(output_path) == os.path.abspath(filepath):
             base, ext = os.path.splitext(filename)
             output_path = os.path.join(out_dir, f"{base}_{operation}{ext}")
+        tasks.append((filepath, output_path))
 
-        ok, in_bytes, out_bytes = _process_one(
-            filepath, output_path, operation,
+    def _work(pair: Tuple[str, str]) -> Tuple[str, str, bool, int, int]:
+        src_path, dst_path = pair
+        ok, in_b, out_b = _process_one(
+            src_path, dst_path, operation,
             max_size=max_size, scale_percent=scale_percent, quality=quality,
             watermark_text=watermark_text, wm_position=wm_position, wm_opacity=wm_opacity,
         )
+        return src_path, dst_path, ok, in_b, out_b
+
+    results = parallel.map_concurrent(
+        tasks,
+        _work,
+        workers=workers,
+        progress_callback=progress_callback,
+        label=labels[operation],
+    )
+
+    success = 0
+    total_in = 0
+    total_out = 0
+    for filepath, output_path, ok, in_bytes, out_bytes in results:
         if not ok:
             continue
 
+        filename = os.path.basename(filepath)
         success += 1
         total_in += in_bytes
         total_out += out_bytes
@@ -296,6 +317,17 @@ def run_batch_image_processor(
         print_warning("No images were processed.")
         return False
 
+    record_result(ToolResult(
+        ok=True,
+        data={
+            "operation": operation,
+            "processed": success,
+            "total": len(files),
+            "bytes_in": total_in,
+            "bytes_out": total_out,
+        },
+        files=[out_dir],
+    ))
     print_success(f"Done. {success}/{len(files)} image(s) processed → {out_dir}")
     if operation == "compress" and total_in:
         saved = total_in - total_out
@@ -333,6 +365,8 @@ def main() -> None:
                         help="Watermark anchor (default: bottom-right).")
     parser.add_argument("--opacity", type=int_range(0, 100), default=50,
                         help="Watermark opacity 0-100 (default: 50).")
+    parser.add_argument("--workers", type=int_range(1, 16), default=1,
+                        help="Parallel worker threads (default: 1).")
     args = parser.parse_args()
 
     run_cli(lambda: run_batch_image_processor(
@@ -346,6 +380,7 @@ def main() -> None:
         wm_position=args.position,
         wm_opacity=args.opacity,
         recursive=args.recursive,
+        workers=args.workers,
     ))
 
 

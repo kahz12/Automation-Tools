@@ -7,12 +7,12 @@ from __future__ import annotations
 
 from contextlib import suppress
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from automation_tools.ai.base import Capability, ProviderSpec
 from automation_tools.ai.retry import with_retry
 from automation_tools.core import cancel
-from automation_tools.core.logger import console, print_error, print_warning, get_logger
+from automation_tools.core.logger import console, get_logger, print_error, print_warning
 
 logger = get_logger()
 
@@ -45,12 +45,43 @@ class GeminiProvider:
             raise ValueError(f"No model configured for {capability.value} on {self.spec.label}")
         return model
 
-    def _generate(self, contents: Any, model: str) -> Optional[str]:
-        def call():
-            """Sends the request and returns the reply text."""
-            response = self._client.models.generate_content(model=model, contents=contents)
+    def _warn_if_truncated(self, response: Any, model: str) -> None:
+        candidates = getattr(response, "candidates", None) or []
+        if not candidates:
+            return
+        reason = str(getattr(candidates[0], "finish_reason", "") or "").upper()
+        if "MAX_TOKENS" in reason:
+            print_warning(
+                f"Gemini ({model}) reached max output tokens; response may be truncated."
+            )
+
+    def _generate(
+        self,
+        contents: Any,
+        model: str,
+        *,
+        system: Optional[str] = None,
+        on_chunk: Optional[Callable[[str], None]] = None,
+    ) -> Optional[str]:
+        def call() -> Optional[str]:
+            """Sends the request using native system_instruction when given."""
+            kwargs: dict[str, Any] = {"model": model, "contents": contents}
+            if system:
+                try:
+                    from google.genai import types
+                    kwargs["config"] = types.GenerateContentConfig(
+                        system_instruction=system
+                    )
+                except Exception:
+                    kwargs["config"] = {"system_instruction": system}
+
+            response = self._client.models.generate_content(**kwargs)
             self._log_usage(response, model)
-            return response.text
+            self._warn_if_truncated(response, model)
+            text = response.text
+            if on_chunk is not None and text:
+                on_chunk(text)
+            return text
 
         return with_retry(call, label=self.spec.label)
 
@@ -68,12 +99,21 @@ class GeminiProvider:
             )
 
     # ── capabilities ────────────────────────────────────────────────────────
-    def generate_text(self, prompt: str, *, system: Optional[str] = None,
-                      model: Optional[str] = None) -> Optional[str]:
-        """Answers a text prompt. The system message, if any, is prepended to it."""
-        if system:
-            prompt = f"{system}\n\n{prompt}"
-        return self._generate(prompt, self._model(Capability.TEXT, model))
+    def generate_text(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        model: Optional[str] = None,
+        on_chunk: Optional[Callable[[str], None]] = None,
+    ) -> Optional[str]:
+        """Answers a text prompt, passing ``system`` via native ``system_instruction``."""
+        return self._generate(
+            prompt,
+            self._model(Capability.TEXT, model),
+            system=system,
+            on_chunk=on_chunk,
+        )
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,
                         *, model: Optional[str] = None) -> Optional[str]:

@@ -1,32 +1,82 @@
 """Retry/backoff loop shared by every provider family.
 
-Every provider request goes through `with_retry`, so a busy or rate-limited
-provider is retried with the same backoff whichever one is in use.
+Every provider request goes through `with_retry`, so a busy, rate-limited, or
+transiently failing provider is retried consistently with exponential backoff,
+optional jitter, and ``Retry-After`` header awareness.
 """
 from __future__ import annotations
 
+import random
+import re
 from typing import Any, Callable, Optional
 
 from automation_tools.core import cancel
-from automation_tools.core.logger import print_error, print_warning, get_logger
+from automation_tools.core.logger import get_logger, print_error, print_warning
 
 logger = get_logger()
 
 MAX_RETRIES = 4
 BASE_BACKOFF = 2.0  # seconds; doubled each retry
+MAX_RETRY_AFTER = 120.0
 
-# Substrings that mean "busy, try again" rather than "you asked for something
-# impossible". Providers phrase these differently, so match on text.
-RATE_LIMIT_MARKERS = (
-    "429", "503", "resource_exhausted", "unavailable",
-    "overloaded", "rate_limit", "rate limit",
+_TRANSIENT_HTTP_CODES = frozenset({408, 429, 500, 502, 503, 504})
+
+# Exact phrase/token patterns for transient failures when an SDK error does not
+# expose a structured HTTP status code. Word boundaries avoid false positives
+# like matching "429" inside an unrelated request ID.
+_TRANSIENT_PATTERNS = (
+    re.compile(r"\b(429|500|502|503|504)\b"),
+    re.compile(
+        r"resource_exhausted|service unavailable|unavailable|overloaded|"
+        r"rate_limit|rate limit|too many requests|timed? ?out|connection reset",
+        re.IGNORECASE,
+    ),
 )
 
 
+def _status_code(err: Exception) -> Optional[int]:
+    for attr in ("status_code", "code"):
+        val = getattr(err, attr, None)
+        if isinstance(val, int):
+            return val
+    resp = getattr(err, "response", None)
+    if resp is not None:
+        code = getattr(resp, "status_code", None)
+        if isinstance(code, int):
+            return code
+    return None
+
+
+def retry_after_seconds(err: Exception) -> Optional[float]:
+    """Reads a numeric ``Retry-After`` header from an SDK error, if present."""
+    resp = getattr(err, "response", None)
+    headers = getattr(resp, "headers", None) if resp is not None else None
+    if not headers or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("retry-after") or headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        delay = float(str(raw).strip())
+    except ValueError:
+        return None
+    if delay <= 0:
+        return None
+    return min(delay, MAX_RETRY_AFTER)
+
+
 def is_rate_limit(err: Exception) -> bool:
-    """True when the error is transient and worth retrying."""
-    msg = str(err).lower()
-    return any(marker in msg for marker in RATE_LIMIT_MARKERS)
+    """True when the error is transient (rate limit, 5xx, timeout) and worth retrying."""
+    if isinstance(err, (TimeoutError, ConnectionError)):
+        return True
+    code = _status_code(err)
+    if code is not None:
+        return code in _TRANSIENT_HTTP_CODES
+    cls_name = type(err).__name__.lower()
+    if any(token in cls_name for token in ("ratelimit", "timeout", "apiconnection", "internalserver")):
+        return True
+    msg = str(err)
+    return any(pattern.search(msg) for pattern in _TRANSIENT_PATTERNS)
 
 
 def with_retry(
@@ -36,18 +86,17 @@ def with_retry(
     max_retries: int = MAX_RETRIES,
     base_backoff: float = BASE_BACKOFF,
     sleep: Callable[[float], None] = cancel.sleep,
+    jitter: Optional[float] = None,
 ) -> Optional[Any]:
     """Runs `call()`, retrying transient failures with exponential backoff.
 
-    Returns the call's result, or None once every attempt failed, having
-    already printed the error. `sleep` is injected so tests never wait.
-
-    Every provider request passes through here, so this one line of
-    `interruptible` is what lets a cancel stop all five AI tools, in the middle
-    of a request and before the next paid one starts.
+    Honours ``Retry-After`` response headers when present. Adds slight random
+    jitter during real sleeps (``sleep is cancel.sleep``) to avoid thundering
+    herds, while remaining deterministic for tests injecting a fake ``sleep``.
     """
     backoff = base_backoff
     last_err: Optional[Exception] = None
+    use_jitter = (0.25 if sleep is cancel.sleep else 0.0) if jitter is None else max(0.0, jitter)
 
     for attempt in range(1, max_retries + 1):
         try:
@@ -56,11 +105,15 @@ def with_retry(
         except Exception as e:
             last_err = e
             if is_rate_limit(e) and attempt < max_retries:
+                header_delay = retry_after_seconds(e)
+                wait = header_delay if header_delay is not None else backoff
+                if use_jitter > 0:
+                    wait += random.uniform(0.0, wait * use_jitter)  # nosec B311 - retry jitter
                 print_warning(
-                    f"{label} busy. Retrying {attempt}/{max_retries - 1} in {backoff:.1f}s…"
+                    f"{label} busy. Retrying {attempt}/{max_retries - 1} in {wait:.1f}s…"
                 )
                 logger.warning(f"Retry {attempt} on {label}: {e}")
-                sleep(backoff)
+                sleep(wait)
                 backoff *= 2
                 continue
             break  # permanent error, or retries exhausted

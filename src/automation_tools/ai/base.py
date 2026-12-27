@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Protocol
+from typing import Callable, Optional, Protocol
 
 
 class Capability(Enum):
@@ -60,9 +60,12 @@ class ProviderSpec:
     base_url: Optional[str] = None      # None for gemini: its SDK knows its host
     vision_model: Optional[str] = None
     audio_model: Optional[str] = None
-    # Anthropic's Messages API requires max_tokens on every call. The other
-    # families ignore it.
+    # Anthropic's Messages API requires max_tokens on every call. Other
+    # families can also honour it when set.
     max_tokens: int = 4096
+    # Local OpenAI-compatible servers (Ollama, LM Studio, llama.cpp) do not
+    # require a real API key.
+    requires_key: bool = True
 
     def model_for(self, capability: Capability) -> Optional[str]:
         """The default model for one capability, or None if unsupported."""
@@ -88,8 +91,9 @@ class AIProvider(Protocol):
     capabilities: frozenset
 
     def generate_text(self, prompt: str, *, system: Optional[str] = None,
-                      model: Optional[str] = None) -> Optional[str]:
-        """Returns the model's answer to a text prompt."""
+                      model: Optional[str] = None,
+                      on_chunk: Optional[Callable[[str], None]] = None) -> Optional[str]:
+        """Returns the model's answer to a text prompt (optionally streaming chunks)."""
         ...
 
     def generate_vision(self, prompt: str, image_bytes: bytes, mime_type: str,

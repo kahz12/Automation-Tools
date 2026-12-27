@@ -1,10 +1,14 @@
-from automation_tools.core.cli import ArgumentParser
+from __future__ import annotations
+
 import io
 import os
+import threading
 from typing import List, Optional, Tuple
 
 from automation_tools.ai import AIProviderError, Capability, get_provider
-from automation_tools.core import fs
+from automation_tools.ai.chunking import strip_code_fence
+from automation_tools.core import cancel, fs, parallel
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.logger import (
     console,
     print_error,
@@ -12,48 +16,66 @@ from automation_tools.core.logger import (
     print_success,
     print_warning,
 )
+from automation_tools.core.result import ToolResult, record_result
 
 # Extract text from images or scanned documents using a vision-capable AI
 # provider. Works on a single image or a whole folder (batch), and can output
-# either a faithful plain-text transcription or reconstructed Markdown
-# (headings, lists, tables). It complements the AI Summarizer/Translator, which
-# only handle text-based files; this one reads pixels.
+# either a faithful plain-text transcription or reconstructed Markdown.
 
-# Formats accepted directly, mapped to their MIME type.
 DIRECT_MIME = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
-# Other raster formats we can OCR by first normalizing them to PNG via Pillow.
 CONVERTIBLE_EXTS = {".bmp", ".gif", ".tif", ".tiff"}
 IMAGE_EXTS = set(DIRECT_MIME) | CONVERTIBLE_EXTS
 
+# Automatic resize limits so multi-megapixel scans stay well below provider
+# base64 payload caps (e.g. Anthropic's 5 MB inline limit).
+MAX_IMAGE_SIDE = 2048
+MAX_IMAGE_BYTES = 3_500_000
+
 
 def _image_to_bytes(path: str) -> Tuple[bytes, str]:
-    """Loads an image as (data, mime_type) ready for the vision provider.
-
-    Formats the API accepts natively are sent as-is; anything else (BMP, GIF,
-    TIFF…) is converted to PNG with Pillow so it can still be processed.
-    """
+    """Loads an image as (data, mime_type), downscaling oversized scans cleanly."""
     ext = os.path.splitext(path)[1].lower()
-    if ext in DIRECT_MIME:
-        with open(path, "rb") as f:
-            return f.read(), DIRECT_MIME[ext]
+    raw_size = os.path.getsize(path)
+    if ext in DIRECT_MIME and raw_size <= MAX_IMAGE_BYTES:
+        # Check pixel dimensions when Pillow is available; small direct files pass straight through.
+        try:
+            from PIL import Image, ImageOps
+            with Image.open(path) as img:
+                if max(img.size) <= MAX_IMAGE_SIDE:
+                    with open(path, "rb") as f:
+                        return f.read(), DIRECT_MIME[ext]
+                resized = ImageOps.exif_transpose(img).convert("RGB")
+                resized.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                resized.save(buf, format="JPEG", quality=88, optimize=True)
+                return buf.getvalue(), "image/jpeg"
+        except ImportError:
+            with open(path, "rb") as f:
+                return f.read(), DIRECT_MIME[ext]
 
-    from PIL import Image
+    from PIL import Image, ImageOps
 
     with Image.open(path) as img:
+        prepared = ImageOps.exif_transpose(img).convert("RGB")
+        if max(prepared.size) > MAX_IMAGE_SIDE:
+            prepared.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
-        img.convert("RGB").save(buf, format="PNG")
+        if ext in DIRECT_MIME and raw_size > MAX_IMAGE_BYTES:
+            prepared.save(buf, format="JPEG", quality=85, optimize=True)
+            return buf.getvalue(), "image/jpeg"
+        prepared.save(buf, format="PNG")
         return buf.getvalue(), "image/png"
 
 
 def _collect_images(path: str, recursive: bool = False) -> List[str]:
     """Returns the image files to process for a file or directory `path`."""
     return list(fs.walk_files(path, recursive=recursive,
-                             extensions=tuple(sorted(IMAGE_EXTS))))
+                              extensions=tuple(sorted(IMAGE_EXTS))))
 
 
 def _build_prompt(markdown: bool = False, language: Optional[str] = None) -> str:
@@ -89,31 +111,26 @@ def ocr_image(
         print_error(f"Could not read image '{os.path.basename(path)}': {e}")
         return None
 
-    prompt = _build_prompt(markdown=markdown, language=language)
-    return provider.generate_vision(prompt, image_bytes, mime_type)
+    prompt_text = _build_prompt(markdown=markdown, language=language)
+    text = provider.generate_vision(prompt_text, image_bytes, mime_type)
+    if text and markdown:
+        text = strip_code_fence(text, languages=("markdown", "md"))
+    return text
 
 
 def _output_path(src: str, out_dir: Optional[str], ext: str) -> str:
     """Computes a non-destructive .txt/.md output path for a source image."""
     base = os.path.splitext(os.path.basename(src))[0] + ext
     target_dir = out_dir if out_dir else os.path.dirname(src) or "."
-    preferred = os.path.join(target_dir, base)
-    if not os.path.lexists(preferred):
-        return preferred
-    stem, suffix = os.path.splitext(base)
-    index = 1
-    while True:
-        candidate = os.path.join(target_dir, f"{stem}_{index}{suffix}")
-        if not os.path.lexists(candidate):
-            return candidate
-        index += 1
+    resolved = fs.unique_path(os.path.join(target_dir, base), policy="rename")
+    assert resolved is not None
+    return resolved
 
 
 def _write_text(text: str, out_path: str) -> bool:
-    """Writes transcribed text to disk, returning success."""
+    """Writes transcribed text atomically to disk, returning success."""
     try:
-        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-        with open(out_path, "w", encoding="utf-8") as f:
+        with fs.atomic_write(out_path, mode="w", encoding="utf-8", create_parents=True) as f:
             f.write(text)
         return True
     except OSError as e:
@@ -130,15 +147,11 @@ def run_ocr(
     recursive: bool = False,
     provider: Optional[str] = None,
     model: Optional[str] = None,
+    base_url: Optional[str] = None,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
 ) -> bool:
-    """Core workflow: OCR a single image or every image in a folder.
-
-    - Single image: prints the text and, if `out_path` is given, saves it there.
-    - Folder: writes each result next to its source (or into `out_path` used as
-      a directory) as a .txt/.md file, and prints a summary.
-
-    Returns True if at least one image was transcribed successfully.
-    """
+    """Core workflow: OCR a single image or every image in a folder."""
     if not os.path.exists(path):
         print_error(f"The path '{path}' does not exist.")
         return False
@@ -148,17 +161,22 @@ def run_ocr(
         print_error(f"No supported images found ({', '.join(sorted(IMAGE_EXTS))}).")
         return False
 
+    provider_kwargs: dict[str, Optional[str]] = {
+        "name": provider, "api_key": api_key, "model": model,
+    }
+    if base_url:
+        provider_kwargs["base_url"] = base_url
     try:
-        ai = get_provider(Capability.VISION, name=provider, api_key=api_key, model=model)
+        ai = get_provider(Capability.VISION, **provider_kwargs)
     except AIProviderError as e:
         print_error(str(e))
         return False
 
     ext = ".md" if markdown else ".txt"
+    provider_name = getattr(ai, "name", provider or "unknown")
 
-    # Single-image mode: print the result, optionally save to a file.
     if os.path.isfile(path):
-        print_step(f"Reading text from '{os.path.basename(path)}' with {ai.name}…")
+        print_step(f"Reading text from '{os.path.basename(path)}' with {provider_name}…")
         text = ocr_image(ai, path, markdown=markdown, language=language)
         if not text:
             print_error("No text could be extracted.")
@@ -167,30 +185,62 @@ def run_ocr(
         console.print("[bold]EXTRACTED TEXT[/bold]")
         console.print(f"[cyan]{'=' * 40}[/cyan]\n")
         console.print(text, markup=False)
-        if out_path:
-            if _write_text(text, out_path):
-                print_success(f"Text saved to: {out_path}")
+        saved: List[str] = []
+        if out_path and _write_text(text, out_path):
+            saved.append(out_path)
+            print_success(f"Text saved to: {out_path}")
+        record_result(ToolResult(
+            ok=True,
+            data={"processed": 1, "provider": provider_name, "markdown": markdown},
+            files=saved,
+            text=text,
+        ))
         return True
 
-    # Batch mode: one output file per image.
     print_step(f"Running OCR on {len(images)} image(s)…")
-    done = 0
-    for img in images:
-        console.print(f"[dim]  • {os.path.basename(img)}…[/dim]")
-        text = ocr_image(ai, img, markdown=markdown, language=language)
+
+    write_lock = threading.Lock()
+
+    def _process_one(img_path: str) -> Optional[str]:
+        cancel.check()
+        console.print(f"[dim]  • {os.path.basename(img_path)}…[/dim]")
+        text = ocr_image(ai, img_path, markdown=markdown, language=language)
         if not text:
-            print_warning(f"No text extracted from {os.path.basename(img)}.")
-            continue
-        target = _output_path(img, out_path, ext)
-        if _write_text(text, target):
-            console.print(f"  ✓ {os.path.basename(img)} → '{os.path.basename(target)}'")
-            done += 1
+            print_warning(f"No text extracted from {os.path.basename(img_path)}.")
+            return None
+        # Persist each completed transcription immediately so cancelling mid-batch
+        # keeps all work already paid for.
+        with write_lock:
+            target = _output_path(img_path, out_path, ext)
+            ok_write = _write_text(text, target)
+        if ok_write:
+            console.print(f"  ✓ {os.path.basename(img_path)} → '{os.path.basename(target)}'")
+            return target
+        return None
+
+    outcomes = parallel.map_concurrent(
+        images,
+        _process_one,
+        workers=workers,
+        progress_callback=progress_callback,
+        label="OCR images",
+    )
+
+    written_files = [target for target in outcomes if target is not None]
+    done = len(written_files)
 
     if done:
         print_success(f"Transcribed {done}/{len(images)} image(s).")
     else:
         print_error("No images could be transcribed.")
-    return done > 0
+
+    ok = done > 0
+    record_result(ToolResult(
+        ok=ok,
+        data={"processed": done, "total": len(images), "provider": provider_name},
+        files=written_files,
+    ))
+    return ok
 
 
 def main() -> None:
@@ -209,9 +259,10 @@ def main() -> None:
     parser.add_argument("--provider",
                         help="AI provider (default: $AI_PROVIDER, or gemini)")
     parser.add_argument("--model", help="Override the provider's default model")
+    parser.add_argument("--base-url", help="Custom OpenAI-compatible endpoint URL (or $AI_BASE_URL)")
+    parser.add_argument("--workers", type=int_range(1, 16), default=1,
+                        help="Parallel workers for batch OCR (default: 1)")
     args = parser.parse_args()
-
-    from automation_tools.core.cli import run_cli
 
     run_cli(lambda: run_ocr(
         path=args.path,
@@ -222,6 +273,8 @@ def main() -> None:
         recursive=args.recursive,
         provider=args.provider,
         model=args.model,
+        base_url=args.base_url,
+        workers=args.workers,
     ))
 
 

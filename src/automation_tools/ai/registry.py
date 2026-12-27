@@ -3,11 +3,17 @@
 Everything that varies between providers lives in PROVIDERS as data. Adding a
 provider later is one entry here and no new code, unless it needs a whole new
 protocol, in which case it also needs a new family adapter.
+
+Supports both cloud providers and local OpenAI-compatible runtimes (Ollama,
+LM Studio) plus custom endpoints via ``AI_BASE_URL`` / ``--base-url`` and
+global model override via ``AI_MODEL``.
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Dict, List, Optional
+from dataclasses import replace
+from typing import Dict, Iterator, List, Optional
+from urllib.parse import urlparse
 
 from automation_tools.ai.base import (
     AIProvider,
@@ -23,6 +29,7 @@ from automation_tools.core.config import get_env_var
 TEXT, VISION, AUDIO = Capability.TEXT, Capability.VISION, Capability.AUDIO
 
 DEFAULT_PROVIDER = "gemini"
+LOCAL_PLACEHOLDER_KEY = "local-no-key-required"
 
 PROVIDERS: Dict[str, ProviderSpec] = {
     "gemini": ProviderSpec(
@@ -66,10 +73,6 @@ PROVIDERS: Dict[str, ProviderSpec] = {
         label="Grok (xAI)", family="openai_compat", base_url="https://api.x.ai/v1",
         env_key="XAI_API_KEY", key_hint="xai-…",
         capabilities=frozenset({TEXT, VISION}),
-        # grok-4.5 is the model xAI's image-understanding guide is written
-        # against. grok-4 is not listed in xAI's model catalog and its image
-        # support is undocumented, and this provider advertises VISION, so it
-        # has to point at a model documented to accept images.
         text_model="grok-4.5",
         vision_model="grok-4.5",
     ),
@@ -92,12 +95,34 @@ PROVIDERS: Dict[str, ProviderSpec] = {
         label="DeepSeek", family="openai_compat", base_url="https://api.deepseek.com/v1",
         env_key="DEEPSEEK_API_KEY", key_hint="sk-…",
         capabilities=frozenset({TEXT}),
-        # DeepSeek's API only answers to the explicit v4 ids; the generic
-        # `deepseek-chat` alias stopped working on 2026-07-24. v4-flash is its
-        # standard general model (v4-pro is the heavier, pricier tier).
         text_model="deepseek-v4-flash",
     ),
+    "ollama": ProviderSpec(
+        label="Ollama (Local)", family="openai_compat",
+        base_url="http://localhost:11434/v1",
+        env_key="OLLAMA_API_KEY", key_hint="(optional for local Ollama)",
+        capabilities=frozenset({TEXT, VISION}),
+        text_model="llama3.2",
+        vision_model="llama3.2-vision",
+        requires_key=False,
+    ),
+    "lmstudio": ProviderSpec(
+        label="LM Studio (Local)", family="openai_compat",
+        base_url="http://localhost:1234/v1",
+        env_key="LMSTUDIO_API_KEY", key_hint="(optional for local LM Studio)",
+        capabilities=frozenset({TEXT, VISION}),
+        text_model="local-model",
+        vision_model="local-model",
+        requires_key=False,
+    ),
 }
+
+
+def _is_local_url(url: Optional[str]) -> bool:
+    if not url:
+        return False
+    host = (urlparse(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local")
 
 
 def providers_with(capability: Capability) -> List[str]:
@@ -116,19 +141,44 @@ def resolve_name(name: Optional[str] = None) -> str:
     return chosen
 
 
-def resolve_key(name: str, spec: ProviderSpec, api_key: Optional[str] = None) -> str:
-    """Explicit key → the provider's own env var. Raises naming the variable."""
+def resolve_base_url(spec: ProviderSpec, base_url: Optional[str] = None) -> Optional[str]:
+    """Explicit ``--base-url`` → ``$AI_BASE_URL`` → provider default."""
+    override = (base_url or get_env_var("AI_BASE_URL") or "").strip()
+    return override or spec.base_url
+
+
+def resolve_model(model: Optional[str] = None) -> Optional[str]:
+    """Explicit ``--model`` → ``$AI_MODEL`` → None (let provider pick its default)."""
+    chosen = (model or get_env_var("AI_MODEL") or "").strip()
+    return chosen or None
+
+
+def resolve_key(
+    name: str,
+    spec: ProviderSpec,
+    api_key: Optional[str] = None,
+    *,
+    effective_base_url: Optional[str] = None,
+) -> str:
+    """Explicit key → the provider's own env var.
+
+    Local providers (``requires_key=False``) or custom local endpoints
+    (``http://localhost:...``) fall back to a placeholder key instead of
+    raising ``MissingKeyError``.
+    """
     key = api_key or get_env_var(spec.env_key)
-    if not key:
-        raise MissingKeyError(
-            f"No API key for '{name}'. "
-            f"Set {spec.env_key} in your environment or pass --key."
-        )
-    return key
+    if key:
+        return key
+    if not spec.requires_key or _is_local_url(effective_base_url):
+        return LOCAL_PLACEHOLDER_KEY
+    raise MissingKeyError(
+        f"No API key for '{name}'. "
+        f"Set {spec.env_key} in your environment or pass --key."
+    )
 
 
 @contextmanager
-def _sdk(package: str):
+def _sdk(package: str) -> Iterator[None]:
     """Turns a missing SDK into an error the tools already know how to show."""
     try:
         yield
@@ -141,16 +191,7 @@ def _sdk(package: str):
 
 def _build(name: str, spec: ProviderSpec, api_key: str,
            model: Optional[str]) -> AIProvider:
-    """Constructs the adapter for a spec's family.
-
-    Imports are local so that using one provider never pays the import cost of
-    the other two SDKs, and so a missing optional SDK only breaks the family
-    that needs it. Each family names the pip package it needs, because an
-    ImportError here would otherwise escape the tools' `except AIProviderError`
-    and reach the user as a traceback.
-    """
-    # The SDK import happens inside the adapter's constructor, not at module
-    # import time, so the guard has to cover both.
+    """Constructs the adapter for a spec's family."""
     if spec.family == "openai_compat":
         with _sdk("openai"):
             from automation_tools.ai.openai_compat import OpenAICompatProvider
@@ -171,6 +212,7 @@ def get_provider(
     name: Optional[str] = None,
     api_key: Optional[str] = None,
     model: Optional[str] = None,
+    base_url: Optional[str] = None,
 ) -> AIProvider:
     """Resolves, validates and builds a provider ready for `capability`.
 
@@ -188,5 +230,10 @@ def get_provider(
             f"  Try: --provider {able[0]}"
         )
 
-    key = resolve_key(resolved, spec, api_key)
-    return _build(resolved, spec, key, model)
+    effective_url = resolve_base_url(spec, base_url)
+    if effective_url != spec.base_url:
+        spec = replace(spec, base_url=effective_url)
+
+    effective_model = resolve_model(model)
+    key = resolve_key(resolved, spec, api_key, effective_base_url=effective_url)
+    return _build(resolved, spec, key, effective_model)

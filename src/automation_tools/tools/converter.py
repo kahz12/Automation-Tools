@@ -1,8 +1,8 @@
 import os
 import tempfile
-from typing import Any, List, cast
+from typing import Any, List, Optional, cast
 
-from automation_tools.core import cancel
+from automation_tools.core import cancel, parallel
 from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
 from automation_tools.core.registry import missing_extra_message
@@ -104,7 +104,13 @@ def convert_single_file(
         return False
 
 
-def run_image_converter(input_path: str, output_format: str, quality: int = 85) -> bool:
+def run_image_converter(
+    input_path: str,
+    output_format: str,
+    quality: int = 85,
+    workers: int = 1,
+    progress_callback: Optional[parallel.ProgressFn] = None,
+) -> bool:
     """Converts an image, or every image in a directory, to `output_format`."""
     if not os.path.exists(input_path):
         print_error(f"The path '{input_path}' is not valid.")
@@ -117,22 +123,25 @@ def run_image_converter(input_path: str, output_format: str, quality: int = 85) 
     if os.path.isdir(input_path):
         print_step(f"Processing directory: {input_path}")
         supported_extensions = ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tiff', '.gif')
-        files = [
-            f for f in os.listdir(input_path)
+        files = sorted(
+            os.path.join(input_path, f)
+            for f in os.listdir(input_path)
             if f.lower().endswith(supported_extensions)
             and os.path.isfile(os.path.join(input_path, f))
-        ]
+        )
 
         if not files:
             print_error("No supported images found in the directory.")
             return False
 
-        success_count = 0
-        for file in files:
-            cancel.check()
-            full_path = os.path.join(input_path, file)
-            if convert_single_file(full_path, output_format, quality=quality):
-                success_count += 1
+        outcomes = parallel.map_concurrent(
+            files,
+            lambda fp: convert_single_file(fp, output_format, quality=quality),
+            workers=workers,
+            progress_callback=progress_callback,
+            label="Converting images",
+        )
+        success_count = sum(1 for ok in outcomes if ok)
 
         report = print_success if success_count == len(files) else print_warning
         report(f"Process completed. {success_count}/{len(files)} images converted.")
@@ -208,12 +217,16 @@ def main() -> None:
     parser.add_argument("--quality", type=int_range(1, 100), default=85, help="JPEG/WebP quality (1-100, default 85).")
     parser.add_argument("--from-pdf", action="store_true", help="Render PDF to images (requires pdf2image).")
     parser.add_argument("--dpi", type=int_range(1), default=200, help="DPI when rendering PDF (default 200).")
+    parser.add_argument("--workers", type=int_range(1, 16), default=1,
+                        help="Parallel workers for batch conversion (default: 1).")
     args = parser.parse_args()
 
     def _run() -> bool:
         if args.from_pdf:
             return run_pdf_to_image(args.input_path, args.output_format, dpi=args.dpi)
-        return run_image_converter(args.input_path, args.output_format, quality=args.quality)
+        return run_image_converter(
+            args.input_path, args.output_format, quality=args.quality, workers=args.workers,
+        )
 
     run_cli(_run)
 

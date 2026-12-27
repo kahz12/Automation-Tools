@@ -37,8 +37,11 @@ def _key_status() -> str:
         # $AI_PROVIDER names a provider that does not exist. Reporting some
         # other provider's key here would bury the real problem, so name it.
         return "[#ef4444]✗ unknown $AI_PROVIDER[/]"
-    state = ("[#22c55e]✓ set[/]" if get_env_var(spec.env_key)
-             else "[#ef4444]✗ not set[/]")
+    if not spec.requires_key:
+        state = "[#22c55e]✓ local[/]"
+    else:
+        state = ("[#22c55e]✓ set[/]" if get_env_var(spec.env_key)
+                 else "[#ef4444]✗ not set[/]")
     return f"[#94a3b8]{spec.label} key[/] {state}"
 
 

@@ -18,8 +18,8 @@ class _FakeModels:
     def __init__(self):
         self.calls = []
 
-    def generate_content(self, model, contents):
-        self.calls.append((model, contents))
+    def generate_content(self, model, contents, config=None):
+        self.calls.append((model, contents, config))
         return _FakeResp("ok")
 
 
@@ -68,28 +68,34 @@ def test_declares_all_three_capabilities(provider):
 
 def test_generate_text_sends_the_prompt(provider):
     assert provider.generate_text("hola") == "ok"
-    model, contents = provider._fake.models.calls[0]
+    model, contents, config = provider._fake.models.calls[0]
     assert contents == "hola"
     assert model == SPEC.text_model
+    assert config is None
 
 
-def test_generate_text_prepends_the_system_instruction(provider):
+def test_generate_text_uses_native_system_instruction(provider):
     provider.generate_text("hola", system="Be terse.")
-    _model, contents = provider._fake.models.calls[0]
-    assert contents.startswith("Be terse.")
-    assert "hola" in contents
+    _model, contents, config = provider._fake.models.calls[0]
+    assert contents == "hola"
+    inst = (
+        config.get("system_instruction")
+        if isinstance(config, dict)
+        else getattr(config, "system_instruction", None)
+    )
+    assert inst == "Be terse."
 
 
 def test_generate_vision_sends_image_and_prompt(provider):
     assert provider.generate_vision("read this", b"\x89PNG\r\n", "image/png") == "ok"
-    _model, contents = provider._fake.models.calls[0]
+    _model, contents, _config = provider._fake.models.calls[0]
     assert isinstance(contents, list) and len(contents) == 2
     assert contents[1] == "read this"
 
 
 def test_model_override_wins_over_the_spec(provider):
     provider.generate_text("hola", model="gemini-2.5-pro")
-    model, _contents = provider._fake.models.calls[0]
+    model, _contents, _config = provider._fake.models.calls[0]
     assert model == "gemini-2.5-pro"
 
 

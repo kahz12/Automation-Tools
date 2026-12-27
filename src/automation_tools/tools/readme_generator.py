@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Dict, Optional, List, Tuple
 
 from automation_tools.ai import AIProviderError, Capability, get_provider
+from automation_tools.ai.chunking import redact_secrets, strip_code_fence
 from automation_tools.core import fs
 from automation_tools.core.logger import console, print_error, print_step, print_success
 
@@ -97,31 +98,52 @@ def _is_sensitive_filename(filename: str) -> bool:
     return bool(_SENSITIVE_FILE_PATTERNS.search(name))
 
 
-def get_project_tree(directory: str, ignore_dirs: Optional[List[str]] = None) -> str:
-    """Text tree of the directory structure."""
+def get_project_tree(
+    directory: str,
+    ignore_dirs: Optional[List[str]] = None,
+    *,
+    max_depth: int = 4,
+    max_entries: int = 250,
+) -> str:
+    """Text tree of the directory structure, bounded in depth and entry count."""
     if ignore_dirs is None:
         ignore_dirs = ['.git', '__pycache__', 'venv', 'env', 'node_modules', '.idea', '.vscode', '.venv']
     ignore_set = set(ignore_dirs)
 
     # Collected as parts and joined once: repeated += on a str copies it every time.
     tree: List[str] = [f"{os.path.basename(os.path.abspath(directory))}/\n"]
+    entries = 0
 
     for root, dirs, files in os.walk(directory, followlinks=False):
         cancel.check()
-        # Filter out ignored directories and symlinked directories
-        dirs[:] = [
+        rel_root = os.path.relpath(root, directory)
+        level = 0 if rel_root == "." else rel_root.count(os.sep) + 1
+        dirs[:] = sorted(
             d for d in dirs
-            if d not in ignore_set and not os.path.islink(os.path.join(root, d))
-        ]
-        level = root.replace(directory, '').count(os.sep)
+            if d not in ignore_set
+            and not os.path.islink(os.path.join(root, d))
+            and level < max_depth
+        )
         indent = '│   ' * level
         subindent = '│   ' * (level + 1)
 
         if level > 0:
             tree.append(f"{indent}├── {os.path.basename(root)}/\n")
+            entries += 1
+            if entries >= max_entries:
+                tree.append(f"{indent}└── ... (truncated)\n")
+                break
 
-        for f in files:
+        for f in sorted(files):
+            if _is_sensitive_filename(f):
+                continue
             tree.append(f"{subindent}├── {f}\n")
+            entries += 1
+            if entries >= max_entries:
+                tree.append(f"{subindent}└── ... (truncated)\n")
+                break
+        if entries >= max_entries:
+            break
 
     return "".join(tree)
 
@@ -162,8 +184,8 @@ def read_key_files(directory: str, max_files: int = 10) -> str:
                 # Unreadable or not text: leave it out of the sample.
                 with suppress(OSError, ValueError):
                     with open(filepath, 'r', encoding='utf-8') as file:
-                        # Read up to 10KB per file
-                        file_content = file.read(10240)
+                        # Read up to 10KB per file and redact secrets before sending to an LLM.
+                        file_content = redact_secrets(file.read(10240))
                         content.append(f"\n--- Content of {f} ---\n{file_content}\n")
                         files_read += 1
 
@@ -215,7 +237,8 @@ def run_readme_generator(directory: str, api_key: Optional[str] = None,
                          out_path: str = "README_generado.md",
                          provider: Optional[str] = None,
                          model: Optional[str] = None,
-                         lang: str = "Spanish") -> bool:
+                         lang: str = "Spanish",
+                         base_url: Optional[str] = None) -> bool:
     """Analyses a project and has the AI write a README to `out_path`."""
     from automation_tools.core.result import ToolResult, record_result
 
@@ -223,8 +246,13 @@ def run_readme_generator(directory: str, api_key: Optional[str] = None,
         print_error(f"The directory '{directory}' does not exist.")
         return False
 
+    provider_kwargs: dict[str, Optional[str]] = {
+        "name": provider, "api_key": api_key, "model": model,
+    }
+    if base_url:
+        provider_kwargs["base_url"] = base_url
     try:
-        ai = get_provider(Capability.TEXT, name=provider, api_key=api_key, model=model)
+        ai = get_provider(Capability.TEXT, **provider_kwargs)
     except AIProviderError as e:
         print_error(str(e))
         return False
@@ -279,15 +307,7 @@ Final instructions:
     readme_content = ai.generate_text(prompt_text, system=instruction)
 
     if readme_content:
-        if readme_content.startswith("```markdown"):
-            readme_content = readme_content[11:]
-        elif readme_content.startswith("```"):
-            readme_content = readme_content[3:]
-
-        if readme_content.endswith("```"):
-            readme_content = readme_content[:-3]
-
-        readme_content = readme_content.strip()
+        readme_content = strip_code_fence(readme_content).strip()
         readme_content = _inject_toc(readme_content, heading=toc_heading)
 
         try:
@@ -318,6 +338,7 @@ def main() -> None:
     parser.add_argument("--out", default="README_generado.md", help="Output file path")
     parser.add_argument("--provider", help="AI provider (default: $AI_PROVIDER, or gemini)")
     parser.add_argument("--model", help="Override the provider's default model")
+    parser.add_argument("--base-url", help="Custom OpenAI-compatible endpoint URL (or $AI_BASE_URL)")
     parser.add_argument("--lang", default="Spanish", help="Output language (e.g. Spanish, English)")
     args = parser.parse_args()
 
@@ -328,6 +349,7 @@ def main() -> None:
         provider=args.provider,
         model=args.model,
         lang=args.lang,
+        base_url=args.base_url,
     ))
 
 
