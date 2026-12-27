@@ -211,7 +211,9 @@ def main() -> None:
     parser.add_argument("--model", help="Override the provider's default model")
     args = parser.parse_args()
 
-    ok = run_ocr(
+    from automation_tools.core.cli import run_cli
+
+    run_cli(lambda: run_ocr(
         path=args.path,
         api_key=args.key,
         out_path=args.out,
@@ -220,8 +222,7 @@ def main() -> None:
         recursive=args.recursive,
         provider=args.provider,
         model=args.model,
-    )
-    raise SystemExit(0 if ok else 1)
+    ))
 
 
 if __name__ == "__main__":

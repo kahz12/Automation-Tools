@@ -104,6 +104,9 @@ _OPTION_ALIASES: dict[str, tuple[str, ...]] = {
     "--aplicar": ("--apply",),
     "--historial": ("--history",),
     "--now": ("--ahora",),
+    "--yes": ("--si", "--sí"),
+    "--dir": ("--directory", "--directorio"),
+    "--undo": ("--deshacer",),
 }
 
 
@@ -148,6 +151,18 @@ class ArgumentParser(argparse.ArgumentParser):
         group.add_argument = add_with_aliases  # type: ignore[method-assign,assignment]
         return group
 
+    def add_argument_group(self, *args: Any, **kwargs: Any) -> Any:
+        """An argument group whose options also get bilingual aliases."""
+        group = super().add_argument_group(*args, **kwargs)
+        add_argument = group.add_argument
+
+        def add_with_aliases(*option_strings: str, **options: Any) -> argparse.Action:
+            """Adds an option to the group with its aliases."""
+            return add_argument(*_with_aliases(option_strings), **options)
+
+        group.add_argument = add_with_aliases  # type: ignore[method-assign,assignment]
+        return group
+
 
 def int_range(
     minimum: Optional[int] = None,
@@ -175,9 +190,26 @@ def int_range(
 
 def exit_code(result: Any) -> int:
     """Convert a tool operation result to the common success/error contract."""
+    from automation_tools.core.result import ToolResult, record_result
+
+    if isinstance(result, ToolResult):
+        record_result(result)
+        return result.exit_code
     if isinstance(result, int) and not isinstance(result, bool):
         return result
     return 0 if result is not False else 1
 
 
-__all__ = ["ArgumentParser", "exit_code", "int_range"]
+def run_cli(fn: Callable[[], Any]) -> None:
+    """Executes a tool's CLI body with uniform .env loading and Ctrl+C handling."""
+    from automation_tools.core.config import load_environment
+
+    load_environment()
+    try:
+        result = fn()
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    raise SystemExit(exit_code(result))
+
+
+__all__ = ["ArgumentParser", "exit_code", "int_range", "run_cli"]

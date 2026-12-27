@@ -155,7 +155,7 @@ def test_json_mode_answers_no_instead_of_waiting_on_a_hidden_prompt(monkeypatch,
     def fake_main():
         print("answer:", prompt.confirm("Delete everything?", default=True))
 
-    monkeypatch.setattr(prompt.questionary, "confirm", must_not_ask)
+    monkeypatch.setattr(prompt.Confirm, "ask", staticmethod(must_not_ask))
     monkeypatch.setattr(vault, "main", fake_main)
 
     with pytest.raises(SystemExit) as excinfo:

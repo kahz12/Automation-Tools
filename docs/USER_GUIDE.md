@@ -104,7 +104,7 @@ git clone https://github.com/kahz12/Automation-Tools.git
 cd Automation-Tools
 python3 -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -e .
+pip install -e ".[all]"          # or `pip install -e .` for minimal core CLI
 ```
 
 The `automation-tools` and `atools` commands are then available while the
@@ -149,7 +149,7 @@ changes and reinstalls the package. For a manual installation:
 cd Automation-Tools
 git pull
 source venv/bin/activate
-pip install -e .
+pip install -e ".[all]"          # or `pip install -e .` for minimal core CLI
 ```
 
 ### 2.7 Uninstalling

@@ -1,17 +1,25 @@
 from contextlib import suppress
-import os
-from automation_tools.core.cli import ArgumentParser, exit_code
 import datetime
-from typing import Dict, Any, Optional
+import os
+from typing import Any, Dict, Optional
 
-import pypdf
 from rich.table import Table
 
+from automation_tools.core import fs
+from automation_tools.core.cli import ArgumentParser, run_cli
 from automation_tools.core.logger import console, print_error, print_success, print_warning
+from automation_tools.core.registry import missing_extra_message
 from automation_tools.core.report import export_json, export_rows, is_csv
+from automation_tools.core.result import ToolResult, record_result
 
 try:
-    from PIL import Image, ExifTags
+    import pypdf
+    HAS_PYPDF = True
+except ImportError:
+    HAS_PYPDF = False
+
+try:
+    from PIL import ExifTags, Image, ImageOps
     HAS_PILLOW = True
 except ImportError:
     HAS_PILLOW = False
@@ -19,11 +27,7 @@ except ImportError:
 
 def format_bytes(size: float) -> str:
     """Formats a byte count as KB/MB/GB/TB."""
-    for unit in ['B', 'KB', 'MB', 'GB']:
-        if size < 1024.0:
-            return f"{size:.2f} {unit}"
-        size /= 1024.0
-    return f"{size:.2f} TB"
+    return fs.human_size(int(size), precision=2)
 
 
 def get_basic_info(filepath: str) -> Dict[str, str]:
@@ -60,6 +64,9 @@ def print_metadata_table(title: str, metadata_dict: Dict[str, Any]) -> None:
 
 def extract_pdf_metadata(filepath: str) -> Dict[str, Any]:
     """Metadata of a PDF, via pypdf."""
+    if not HAS_PYPDF:
+        print_error(missing_extra_message("pdf", "pypdf"))
+        return {}
     metadata: Dict[str, Any] = {}
     try:
         reader = pypdf.PdfReader(filepath)
@@ -150,7 +157,7 @@ def clean_image_exif(filepath: str, out_path: Optional[str] = None) -> Optional[
     Defaults to filename_clean.ext. Returns the output path, or None on failure.
     """
     if not HAS_PILLOW:
-        print_error("Pillow is not installed.")
+        print_error(missing_extra_message("images", "Pillow"))
         return None
     if not os.path.exists(filepath):
         print_error(f"Does not exist: {filepath}")
@@ -158,11 +165,10 @@ def clean_image_exif(filepath: str, out_path: Optional[str] = None) -> Optional[
 
     out_path = out_path or (os.path.splitext(filepath)[0] + "_clean" + os.path.splitext(filepath)[1])
     try:
-        with Image.open(filepath) as img:
-            # Copy the pixels into a blank image, which is what leaves the
-            # metadata behind. Going through raw bytes rather than getdata()
-            # skips building a Python list of one tuple per pixel, and
-            # getdata() is deprecated for removal in Pillow 14.
+        with Image.open(filepath) as raw_img:
+            # Apply EXIF orientation before dropping EXIF tags so portrait photos
+            # stay upright instead of rotating sideways.
+            img = ImageOps.exif_transpose(raw_img)
             clean = Image.frombytes(img.mode, img.size, img.tobytes())
             # In P/PA mode the pixels are palette indexes, so copying them into
             # a blank image without also copying the palette would render every
@@ -171,8 +177,14 @@ def clean_image_exif(filepath: str, out_path: Optional[str] = None) -> Optional[
                 palette = img.getpalette()
                 if palette:
                     clean.putpalette(palette)
-            clean.save(out_path)
+            ext = os.path.splitext(out_path)[1].lower()
+            save_kwargs: Dict[str, Any] = {}
+            if ext in (".jpg", ".jpeg"):
+                save_kwargs["quality"] = 95
+                save_kwargs["subsampling"] = 0
+            clean.save(out_path, **save_kwargs)
         print_success(f"EXIF removed. Clean image saved at: {out_path}")
+        record_result(ToolResult(ok=True, files=[out_path]))
         return out_path
     # Boundary for untrusted input: decoders raise many types on malformed files.
     except Exception as e:
@@ -207,28 +219,29 @@ def run_metadata_extractor(filepath: str, export_path: Optional[str] = None, cle
     if export_path:
         export_metadata(basic_info, specific, export_path)
 
+    cleaned_path: Optional[str] = None
     if clean_exif:
         if ext in ['.jpg', '.jpeg', '.png', '.tiff', '.webp', '.bmp']:
-            clean_image_exif(filepath)
+            cleaned_path = clean_image_exif(filepath)
         else:
             print_warning("EXIF cleaning only applies to image files.")
+    record_result(ToolResult(
+        ok=True,
+        data={"basic": basic_info, "specific": {str(k): str(v) for k, v in specific.items()}},
+        files=[cleaned_path] if cleaned_path else [],
+    ))
     return True
 
 
-def main():
-    """Main entry point for the metadata extractor CLI.
-    """
+def main() -> None:
+    """Main entry point for the metadata extractor CLI."""
     parser = ArgumentParser(description="File Metadata Extractor (PDF, Images)")
     parser.add_argument("filepath", help="Path to the file to analyze")
     parser.add_argument("--export", help="Export metadata to JSON or CSV")
     parser.add_argument("--clean-exif", action="store_true", help="Create a copy without EXIF (images only)")
     args = parser.parse_args()
 
-    try:
-        result = run_metadata_extractor(args.filepath, export_path=args.export, clean_exif=args.clean_exif)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    run_cli(lambda: run_metadata_extractor(args.filepath, export_path=args.export, clean_exif=args.clean_exif))
 
 
 if __name__ == "__main__":

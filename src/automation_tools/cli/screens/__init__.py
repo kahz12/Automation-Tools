@@ -3,46 +3,89 @@
 The rest of the app imports screens only from here, so how they are spread
 over the modules of this package stays an internal detail.
 """
+from automation_tools.cli.screens.ai import (
+    OcrScreen,
+    ReadmeScreen,
+    SummarizerScreen,
+    TranscriberScreen,
+    TranslatorScreen,
+)
 from automation_tools.cli.screens.base import (
-    ConfirmModal, ExecutionScreen, ProviderFieldMixin, ToolScreen,
+    ConfirmModal,
+    ExecutionScreen,
+    ProviderFieldMixin,
+    ToolScreen,
     tui_confirm,
 )
-from automation_tools.cli.screens.files import ArchiverScreen, CleanerScreen, DuplicatesScreen, LogAnalyzerScreen, OrganizerScreen, RenamerScreen, SimilarImagesScreen
-from automation_tools.cli.screens.conversion import ConverterScreen, ImageProcessorScreen, PdfConverterScreen, PdfToolkitScreen
-from automation_tools.cli.screens.ai import OcrScreen, ReadmeScreen, SummarizerScreen, TranscriberScreen, TranslatorScreen
-from automation_tools.cli.screens.web import InstagramScreen, MonitorScreen, WebClipperScreen, YoutubeScreen
-from automation_tools.cli.screens.security import EnvManagerScreen, FileTypeScreen, FlacCheckScreen, IntegrityScreen, MetadataScreen, PasswordScreen, VaultScreen
+from automation_tools.cli.screens.conversion import (
+    ConverterScreen,
+    ImageProcessorScreen,
+    PdfConverterScreen,
+    PdfToolkitScreen,
+)
+from automation_tools.cli.screens.files import (
+    ArchiverScreen,
+    CleanerScreen,
+    DuplicatesScreen,
+    LogAnalyzerScreen,
+    OrganizerScreen,
+    RenamerScreen,
+    SimilarImagesScreen,
+)
+from automation_tools.cli.screens.security import (
+    EnvManagerScreen,
+    FileTypeScreen,
+    FlacCheckScreen,
+    IntegrityScreen,
+    MetadataScreen,
+    PasswordScreen,
+    VaultScreen,
+)
+from automation_tools.cli.screens.web import (
+    InstagramScreen,
+    MonitorScreen,
+    WebClipperScreen,
+    YoutubeScreen,
+)
+from automation_tools.core.registry import TOOLS
 
+_SCREEN_CLASSES: dict[str, type[ToolScreen]] = {
+    cls.__name__: cls
+    for cls in (
+        RenamerScreen,
+        OrganizerScreen,
+        DuplicatesScreen,
+        CleanerScreen,
+        ArchiverScreen,
+        LogAnalyzerScreen,
+        ConverterScreen,
+        ImageProcessorScreen,
+        PdfConverterScreen,
+        PdfToolkitScreen,
+        SummarizerScreen,
+        TranslatorScreen,
+        ReadmeScreen,
+        OcrScreen,
+        TranscriberScreen,
+        MonitorScreen,
+        YoutubeScreen,
+        InstagramScreen,
+        WebClipperScreen,
+        MetadataScreen,
+        PasswordScreen,
+        VaultScreen,
+        IntegrityScreen,
+        EnvManagerScreen,
+        SimilarImagesScreen,
+        FileTypeScreen,
+        FlacCheckScreen,
+    )
+}
 
-# ── Screen map: tool label → Screen class ──────────────────────────────────
+# ── Screen map: tool label → Screen class (derived from core.registry.TOOLS) ─
 SCREEN_MAP: dict[str, type[ToolScreen]] = {
-    "✂️   Massive Renamer":     RenamerScreen,
-    "📦  Organize Downloads":   OrganizerScreen,
-    "🧬  Duplicate Detector":   DuplicatesScreen,
-    "🧹  Space Cleaner":        CleanerScreen,
-    "💾  Archiver":             ArchiverScreen,
-    "🔍  Log Analyzer":        LogAnalyzerScreen,
-    "🖼️   Image Converter":      ConverterScreen,
-    "🪄  Image Processor":      ImageProcessorScreen,
-    "📄  Convert to PDF":       PdfConverterScreen,
-    "📑  PDF Toolkit":          PdfToolkitScreen,
-    "📝  Document Summarizer":  SummarizerScreen,
-    "🌐  File Translator":      TranslatorScreen,
-    "📘  README Generator":     ReadmeScreen,
-    "🔡  Image OCR":            OcrScreen,
-    "🎤  A/V Transcriber":      TranscriberScreen,
-    "💰  Price Monitor":        MonitorScreen,
-    "📺  YouTube Downloader":   YoutubeScreen,
-    "📸  Instagram Downloader": InstagramScreen,
-    "📰  Web Clipper":          WebClipperScreen,
-    "🔎  Metadata Extractor":   MetadataScreen,
-    "🔐  Password Manager":     PasswordScreen,
-    "🔒  Encryption Vault":     VaultScreen,
-    "🧾  Integrity Checker":    IntegrityScreen,
-    "⚙️  Dotenv Manager":      EnvManagerScreen,
-    "👯  Similar Photos":       SimilarImagesScreen,
-    "🔬  File Type Check":      FileTypeScreen,
-    "🎼  FLAC Authenticity":    FlacCheckScreen,
+    spec.raw_label: _SCREEN_CLASSES[spec.screen_name]
+    for spec in TOOLS
 }
 
 __all__ = [

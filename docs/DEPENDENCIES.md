@@ -1,9 +1,26 @@
 # Dependencies and platform notes
 
-The Python package declares its runtime dependencies in `pyproject.toml`.
-Installing with `pip install -e .` (or the quick installer) creates an
-isolated environment and installs them reproducibly from those constraints.
-Development tools are available with `pip install -e ".[dev]"`.
+The Python package declares a lightweight core in `pyproject.toml` (`rich` and
+`python-dotenv`) plus modular extras (`tui`, `ai`, `images`, `pdf`, `web`,
+`media`, `crypto`, `all`). Installing with `pip install -e ".[all]"` (the
+default in `install.sh`) pulls every optional family; `pip install -e .`
+installs only the core CLI utilities. Development tools are available with
+`pip install -e ".[all,dev]"`.
+
+## Optional Python extras
+
+| Extra | Packages | Tools unlocked |
+|---|---|---|
+| `tui` | `textual` | `automation-tools` interactive dashboard |
+| `ai` | `google-genai`, `openai`, `anthropic` | `summarizer`, `translator`, `readme_generator`, `ocr`, `transcriber` |
+| `images` | `Pillow` | `converter`, `image_processor`, `similar_images`, EXIF cleaning in `metadata` |
+| `pdf` | `pypdf`, `fpdf2`, `pdf2image`, `Pillow` | `pdf_builder`, `pdf_toolkit`, PDF reading in `summarizer`/`metadata` |
+| `web` | `requests`, `beautifulsoup4` | `monitor`, `web_clipper` |
+| `media` | `yt-dlp`, `gallery-dl` | `youtube_downloader`, `instagram_downloader` |
+| `crypto` | `cryptography` | `vault` |
+| `all` | All of the above | Every tool and the interactive dashboard |
+
+On Termux/Android, installing prebuilt native packages (`pkg install python-pillow python-cryptography`) before running `install.sh` avoids compiling C/Rust extensions from source.
 
 ## Optional system programs
 
@@ -55,7 +72,7 @@ cd Automation-Tools
 python3 -m venv venv
 . venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -e .
+python -m pip install -e ".[all]"
 atools --list
 ```
 

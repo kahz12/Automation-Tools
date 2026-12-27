@@ -1,17 +1,27 @@
-import json
+from __future__ import annotations
 
-from automation_tools.core.logger import console, setup_logger
-from automation_tools.core.config import load_environment, state_path
-from automation_tools.cli.tui import AutomationApp
 from contextlib import suppress
+import json
+from typing import List, Optional
 
-HISTORY_FILE = state_path(".menu_history.json")
+from automation_tools.core.config import load_environment, state_path
+from automation_tools.core.fs import atomic_write
+from automation_tools.core.logger import console, print_error, setup_logger
+from automation_tools.core.registry import menu_entries, missing_extra_message
+
+# Resolved lazily so importing this module touches nothing on disk.
+# Tests may override this attribute directly with a path string.
+HISTORY_FILE: Optional[str] = None
 HISTORY_MAX = 5
 
 
-def _load_history() -> list:
+def _history_file() -> str:
+    return HISTORY_FILE or state_path(".menu_history.json")
+
+
+def _load_history() -> List[str]:
     try:
-        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+        with open(_history_file(), "r", encoding="utf-8") as f:
             history = json.load(f)
     except (OSError, ValueError):  # missing, unreadable or not JSON
         return []
@@ -22,10 +32,10 @@ def _load_history() -> list:
     return [name for name in history if isinstance(name, str)]
 
 
-def _save_history(names: list) -> None:
+def _save_history(names: List[str]) -> None:
     # History is a convenience: failing to save it must not break the menu.
     with suppress(OSError):
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        with atomic_write(_history_file(), mode="w", encoding="utf-8", fsync=False, create_parents=True) as f:
             json.dump(names[:HISTORY_MAX], f)
 
 
@@ -34,52 +44,20 @@ def _record_use(name: str) -> None:
     _save_history(history)
 
 
-# Each entry: (label, None). The action comes from SCREEN_MAP in screens.py.
-MENU_ENTRIES = [
-    ("📂  Files", [
-        ("✂️   Massive Renamer",    None),
-        ("📦  Organize Downloads",  None),
-        ("🧬  Duplicate Detector",  None),
-        ("👯  Similar Photos",      None),
-        ("🧹  Space Cleaner",       None),
-        ("💾  Archiver",            None),
-        ("🔍  Log Analyzer",        None),
-    ]),
-    ("🔄  Conversion", [
-        ("🖼️   Image Converter",    None),
-        ("🪄  Image Processor",     None),
-        ("📄  Convert to PDF",      None),
-        ("📑  PDF Toolkit",         None),
-    ]),
-    ("🧠  AI", [
-        ("📝  Document Summarizer", None),
-        ("🌐  File Translator",     None),
-        ("📘  README Generator",    None),
-        ("🔡  Image OCR",           None),
-        ("🎤  A/V Transcriber",      None),
-    ]),
-    ("🌐  Web & Multimedia", [
-        ("💰  Price Monitor",       None),
-        ("📺  YouTube Downloader",  None),
-        ("📸  Instagram Downloader", None),
-        ("📰  Web Clipper",         None),
-    ]),
-    ("🔧  Utilities", [
-        ("🔎  Metadata Extractor",  None),
-        ("🔐  Password Manager",    None),
-        ("🔒  Encryption Vault",    None),
-        ("🧾  Integrity Checker",   None),
-        ("⚙️  Dotenv Manager",      None),
-        ("🔬  File Type Check",     None),
-        ("🎼  FLAC Authenticity",    None),
-    ]),
-]
+# Derived from `core.registry.TOOLS` so CLI, TUI, and menu stay in sync.
+MENU_ENTRIES = menu_entries()
 
 
 def main_menu() -> None:
     """Opens the interactive menu and says goodbye on exit."""
     setup_logger()
     load_environment()
+    try:
+        from automation_tools.cli.tui import AutomationApp
+    except ModuleNotFoundError as exc:
+        print_error(missing_extra_message("tui", exc.name))
+        raise SystemExit(1) from None
+
     with suppress(KeyboardInterrupt):
         AutomationApp(MENU_ENTRIES, _load_history(), record_use=_record_use).run()
     console.print()

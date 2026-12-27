@@ -1,6 +1,10 @@
+from __future__ import annotations
+
+from contextlib import contextmanager, suppress
 import fnmatch
 import os
-from typing import Iterator, Optional, Sequence
+import tempfile
+from typing import Any, IO, Iterable, Iterator, Optional, Sequence
 
 from automation_tools.core import cancel
 
@@ -15,6 +19,125 @@ from automation_tools.core import cancel
 # runs over the same tree produce the same report.
 
 DEFAULT_EXCLUDES = [".git", "node_modules", "__pycache__", "venv", ".venv", ".cache"]
+
+
+def human_size(num_bytes: int, precision: int = 1) -> str:
+    """Converts a byte count into a human-readable string (e.g., ``1.5 MB``)."""
+    units = ("B", "KB", "MB", "GB", "TB")
+    sign = "-" if num_bytes < 0 else ""
+    size = float(abs(num_bytes))
+    for unit in units:
+        if size < 1024 or unit == units[-1]:
+            return f"{sign}{size:.{precision}f} {unit}"
+        size /= 1024
+    return f"{sign}{size:.{precision}f} {units[-1]}"
+
+
+def unique_path(
+    path: str,
+    *,
+    policy: str = "rename",
+    reserved: Optional[Iterable[str]] = None,
+    suffix_before_ext: Optional[str] = None,
+) -> Optional[str]:
+    """Resolves a destination path against existing entries and reserved names.
+
+    Uses ``os.path.lexists`` so dangling symlinks are treated as collisions,
+    and ``os.path.normcase`` so case-insensitive filesystems (Android shared
+    storage, macOS, Windows) do not silently collide.
+
+    ``policy`` may be ``"rename"`` (append ``_1``, ``_2``…), ``"skip"``
+    (return ``None``), or ``"overwrite"`` (return ``path`` unchanged).
+
+    When ``suffix_before_ext`` is set (e.g. ``".enc"`` for ``doc.json.enc``),
+    the disambiguator is placed before the inner extension (``doc_1.json.enc``)
+    so stripping the outer suffix preserves the original file extension.
+    """
+    reserved_norm = {os.path.normcase(os.path.abspath(p)) for p in (reserved or ())}
+
+    def _taken(candidate: str) -> bool:
+        return (
+            os.path.lexists(candidate)
+            or os.path.normcase(os.path.abspath(candidate)) in reserved_norm
+        )
+
+    if not _taken(path):
+        return path
+    if policy == "skip":
+        return None
+    if policy == "overwrite":
+        return path
+
+    outer = ""
+    inner = path
+    if suffix_before_ext and inner.lower().endswith(suffix_before_ext.lower()):
+        outer = inner[-len(suffix_before_ext):]
+        inner = inner[:-len(suffix_before_ext)]
+
+    base, ext = os.path.splitext(inner)
+    index = 1
+    while True:
+        candidate = f"{base}_{index}{ext}{outer}"
+        if not _taken(candidate):
+            return candidate
+        index += 1
+
+
+@contextmanager
+def atomic_write(
+    path: str,
+    *,
+    mode: str = "wb",
+    encoding: Optional[str] = None,
+    newline: Optional[str] = None,
+    perms: Optional[int] = None,
+    fsync: bool = True,
+    create_parents: bool = False,
+) -> Iterator[IO[Any]]:
+    """Writes to a random temporary sibling and atomically replaces ``path``.
+
+    Using ``tempfile.NamedTemporaryFile`` in the target's directory guarantees
+    same-filesystem atomic ``os.replace`` and avoids predictable ``.part``
+    symlink races. On any failure, the temporary file is removed and the
+    destination remains untouched.
+    """
+    abs_path = os.path.abspath(path)
+    parent = os.path.dirname(abs_path) or "."
+    if create_parents:
+        os.makedirs(parent, exist_ok=True)
+    stem = os.path.basename(abs_path)
+
+    open_kwargs: dict[str, Any] = {
+        "mode": mode,
+        "dir": parent,
+        "prefix": f".{stem}.",
+        "suffix": ".tmp",
+        "delete": False,
+    }
+    if "b" not in mode:
+        open_kwargs["encoding"] = encoding if encoding is not None else "utf-8"
+        if newline is not None:
+            open_kwargs["newline"] = newline
+
+    handle = tempfile.NamedTemporaryFile(**open_kwargs)
+    tmp_path = handle.name
+    try:
+        if perms is not None and os.name == "posix":
+            with suppress(OSError):
+                os.chmod(tmp_path, perms)
+        try:
+            yield handle
+            handle.flush()
+            if fsync:
+                with suppress(OSError):
+                    os.fsync(handle.fileno())
+        finally:
+            handle.close()
+        os.replace(tmp_path, abs_path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_path)
+        raise
 
 
 def matches_any(name: str, patterns: Sequence[str]) -> bool:

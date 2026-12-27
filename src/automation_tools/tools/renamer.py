@@ -1,19 +1,42 @@
 from contextlib import suppress
+import datetime
+import json
 import os
 import re
-import datetime
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code
 from typing import Dict, List, Optional, Set, Tuple
 
-from automation_tools.core import prompt
-from automation_tools.core.logger import console, print_error, print_success, print_warning, print_step
+from automation_tools.core import cancel, fs, prompt
+from automation_tools.core.cli import ArgumentParser, run_cli
+from automation_tools.core.config import state_path
+from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
+from automation_tools.core.result import ToolResult, record_result
 
 try:
     from PIL import Image, ExifTags
     HAS_PILLOW = True
 except ImportError:
     HAS_PILLOW = False
+
+_IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".tiff", ".tif", ".png", ".webp", ".heic", ".heif"})
+
+_MODE_ALIASES: Dict[str, str] = {
+    "patron": "patron",
+    "pattern": "patron",
+    "fecha": "fecha",
+    "date": "fecha",
+    "reemplazo": "reemplazo",
+    "replace": "reemplazo",
+}
+
+HISTORY_DIR: Optional[str] = None
+
+
+def _history_dir() -> str:
+    return HISTORY_DIR or state_path(".renamer_history")
+
+
+def _normalize_mode(mode: str) -> str:
+    return _MODE_ALIASES.get(mode.strip().lower(), mode)
 
 
 # Same helper as metadata.read_exif, copied rather than imported so this tool
@@ -43,7 +66,8 @@ def _read_exif(img: "Image.Image") -> dict:
 def get_file_date(filepath: str) -> datetime.datetime:
     """Original date of a file: EXIF DateTimeOriginal when present, mtime otherwise."""
     date_taken = None
-    if HAS_PILLOW:
+    ext = os.path.splitext(filepath)[1].lower()
+    if HAS_PILLOW and ext in _IMAGE_EXTS:
         # Missing or malformed EXIF date: fall back to the file's mtime.
         with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
             with Image.open(filepath) as img:
@@ -184,13 +208,17 @@ def _auto_version_name(directory: str, desired: str, reserved: set) -> str:
     """Ensures a unique filename by appending a version number (e.g., _1, _2) if needed.
     """
     dst = os.path.join(directory, desired)
-    if not os.path.exists(dst) and desired not in reserved:
+    reserved_norm = {os.path.normcase(r) for r in reserved}
+    if not os.path.lexists(dst) and os.path.normcase(desired) not in reserved_norm:
         return desired
     base, ext = os.path.splitext(desired)
     i = 1
     while True:
         candidate = f"{base}_{i}{ext}"
-        if not os.path.exists(os.path.join(directory, candidate)) and candidate not in reserved:
+        if (
+            not os.path.lexists(os.path.join(directory, candidate))
+            and os.path.normcase(candidate) not in reserved_norm
+        ):
             return candidate
         i += 1
 
@@ -204,17 +232,28 @@ def _plan_renames(
     """Turns (old, wanted) names into the renames to perform, plus notes to show.
 
     A wanted name is taken when another file in the plan already claimed it,
-    or when it exists on disk and is not one of the `leaving` files.
+    or when it exists on disk and is not one of the `leaving` files. Uses
+    case-normalized comparisons so case-only renames on Android/macOS/Windows
+    do not falsely collide with themselves.
     """
+    leaving_norm = {os.path.normcase(name) for name in leaving}
+    leaving_lower = {name.lower() for name in leaving}
     plan: List[Tuple[str, str]] = []
     notes: List[str] = []
     reserved: Set[str] = set()
+    reserved_norm: Set[str] = set()
     for filename, new_name in desired:
         if new_name == filename:
             continue
-        on_disk = (os.path.lexists(os.path.join(directory, new_name))
-                   and new_name not in leaving)
-        if on_disk or new_name in reserved:
+        case_only_self = new_name.lower() == filename.lower()
+        new_norm = os.path.normcase(new_name)
+        on_disk = (
+            not case_only_self
+            and os.path.lexists(os.path.join(directory, new_name))
+            and new_norm not in leaving_norm
+            and new_name.lower() not in leaving_lower
+        )
+        if on_disk or new_norm in reserved_norm:
             if not auto_version:
                 notes.append(
                     f"[bold red][!][/bold red] Conflict: '{new_name}' already exists. Skipping '{filename}'."
@@ -223,8 +262,10 @@ def _plan_renames(
             versioned = _auto_version_name(directory, new_name, reserved)
             notes.append(f"[yellow][!][/yellow] '{new_name}' already exists; versioned to '{versioned}'")
             new_name = versioned
+            new_norm = os.path.normcase(new_name)
         plan.append((filename, new_name))
         reserved.add(new_name)
+        reserved_norm.add(new_norm)
     return plan, notes
 
 
@@ -283,6 +324,22 @@ def _apply_renames(directory: str, plan: List[Tuple[str, str]]) -> int:
                 cancel.check()
                 pending.remove((src, dst))
                 original = parked.get(src, src)
+                case_only = src.lower() == dst.lower() and src != dst
+                if case_only:
+                    tmp = _temporary_name(directory, src)
+                    try:
+                        os.rename(path(src), path(tmp))
+                        os.rename(path(tmp), path(dst))
+                    except OSError as e:
+                        print_error(f"Error renaming '{original}': {e}")
+                        if os.path.lexists(path(tmp)) and not os.path.lexists(path(src)):
+                            with suppress(OSError):
+                                os.rename(path(tmp), path(src))
+                        held.add(src)
+                        continue
+                    parked.pop(src, None)
+                    applied += 1
+                    continue
                 if os.path.lexists(path(dst)):
                     # Planned as free; something else created it since.
                     print_error(f"Skipped '{original}': '{dst}' already exists.")
@@ -409,6 +466,68 @@ def _show_and_apply(directory: str, plan: List[Tuple[str, str]],
     return applied == len(plan)
 
 
+def _save_rename_history(directory: str, plan: List[Tuple[str, str]]) -> Optional[str]:
+    if not plan:
+        return None
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    history_path = os.path.join(_history_dir(), f"rename_{stamp}.json")
+    payload = {
+        "timestamp": stamp,
+        "directory": os.path.abspath(directory),
+        "renames": [{"from": src, "to": dst} for src, dst in plan],
+    }
+    try:
+        with fs.atomic_write(history_path, mode="w", encoding="utf-8", fsync=False, create_parents=True) as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+        return history_path
+    except OSError:
+        return None
+
+
+def undo_last_rename() -> bool:
+    """Reverts the most recent applied batch rename."""
+    hdir = _history_dir()
+    if not os.path.isdir(hdir):
+        print_warning("No rename history found to revert.")
+        return True
+    entries = sorted(
+        (os.path.join(hdir, f) for f in os.listdir(hdir) if f.endswith(".json")),
+        key=os.path.getmtime,
+        reverse=True,
+    )
+    if not entries:
+        print_warning("No rename history found to revert.")
+        return True
+
+    history_path = entries[0]
+    try:
+        with open(history_path, "r", encoding="utf-8") as fh:
+            payload = json.load(fh)
+        directory = payload["directory"]
+        renames = [(item["to"], item["from"]) for item in reversed(payload.get("renames", []))]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print_error(f"Corrupt rename history file: {e}")
+        return False
+
+    if not os.path.isdir(directory):
+        print_error(f"Directory '{directory}' no longer exists.")
+        return False
+    if not renames:
+        print_warning("Rename history contains no entries.")
+        return True
+
+    applied = _apply_renames(directory, renames)
+    if applied == len(renames):
+        with suppress(OSError):
+            os.remove(history_path)
+    print_success(f"Reverted {applied}/{len(renames)} rename(s).")
+    record_result(ToolResult(
+        ok=applied == len(renames),
+        data={"action": "undo", "reverted": applied, "total": len(renames)},
+    ))
+    return applied == len(renames)
+
+
 def run_massive_rename(
     directory: str,
     mode: str,
@@ -430,6 +549,7 @@ def run_massive_rename(
         - False → ignore existing sequence and restart numbering from 1.
         - None  → default (equivalent to True).
     """
+    mode = _normalize_mode(mode)
 
     if not os.path.isdir(directory):
         print_error(f"The directory '{directory}' does not exist.")
@@ -460,12 +580,6 @@ def run_massive_rename(
     if not apply_changes:
         console.print("[yellow]DRY-RUN MODE: No real changes will be made.[/yellow]\n")
 
-    # Build the full plan (source → destination) to handle collisions before applying.
-    # Every new name first, collisions after. A destination held by a file
-    # that is itself about to be renamed is free by the time it is needed;
-    # checking against the disk alone would send IMG_a.jpg to trip_001_1.jpg
-    # under --restart-sequence, because trip_001.jpg is still there on its way
-    # to trip_003.jpg.
     desired: List[Tuple[str, str]] = []
     for index, filename in enumerate(files, count_start):
         cancel.check()
@@ -484,20 +598,41 @@ def run_massive_rename(
     plan = _settle_plan(directory, desired, auto_version)
     if not plan:
         print_warning("No changes to apply.")
+        record_result(ToolResult(ok=True, data={"applied": 0, "planned": 0, "dry_run": not apply_changes}))
         return True
-    return _show_and_apply(directory, plan, apply_changes, preview)
+    ok = _show_and_apply(directory, plan, apply_changes, preview)
+    if ok and apply_changes:
+        if any(os.path.lexists(os.path.join(directory, dst)) for _, dst in plan):
+            _save_rename_history(directory, plan)
+    record_result(ToolResult(
+        ok=ok,
+        data={
+            "mode": mode,
+            "dry_run": not apply_changes,
+            "planned": len(plan),
+            "renames": [{"from": s, "to": d} for s, d in plan],
+        },
+        files=[os.path.join(directory, d) for _, d in plan] if apply_changes else [],
+    ))
+    return ok
 
 
-def main():
-    """Main entry point for the smart mass renamer CLI.
-    """
+def main() -> None:
+    """Main entry point for the smart mass renamer CLI."""
     parser = ArgumentParser(description="Smart Mass File Renamer")
-    
-    parser.add_argument("directory", help="Target directory")
-    parser.add_argument("--mode", choices=['patron', 'fecha', 'reemplazo'], required=True, help="Rename mode")
+
+    parser.add_argument("directory", nargs="?", help="Target directory")
+    parser.add_argument(
+        "--mode",
+        choices=["patron", "fecha", "reemplazo", "pattern", "date", "replace"],
+        help="Rename mode (patron/pattern, fecha/date, reemplazo/replace)",
+    )
     parser.add_argument("--ext", help="Filter by extension (e.g., .jpg)")
     parser.add_argument("--aplicar", action="store_true", help="Apply real changes")
-    
+    parser.add_argument("--preview", action="store_true", help="Ask for confirmation before applying")
+    parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompts")
+    parser.add_argument("--undo", action="store_true", help="Undo the most recent applied rename batch")
+
     parser.add_argument("--pattern", help="New name pattern (e.g., 'trip_{:03d}')")
     parser.add_argument("--date-format", default="%Y-%m-%d", help="Date format (default: YYYY-MM-DD)")
     parser.add_argument("--keep-name", action="store_true", help="Keep original name")
@@ -512,22 +647,30 @@ def main():
 
     args = parser.parse_args()
 
-    try:
-        result = run_massive_rename(
-            directory=args.directory,
-            mode=args.mode,
-            apply_changes=args.aplicar,
-            ext_filter=args.ext,
-            pattern=args.pattern,
-            date_format=args.date_format,
-            keep_name=args.keep_name,
-            old_text=args.old_text,
-            new_text=args.new_text,
-            continue_sequence=args.continue_sequence,
-        )
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    if args.undo:
+        run_cli(undo_last_rename)
+        return
+
+    if not args.directory or not args.mode:
+        parser.error("directory and --mode are required unless --undo is specified")
+
+    def _run() -> bool:
+        with prompt.auto_yes(args.yes):
+            return run_massive_rename(
+                directory=args.directory,
+                mode=args.mode,
+                apply_changes=args.aplicar,
+                ext_filter=args.ext,
+                pattern=args.pattern,
+                date_format=args.date_format,
+                keep_name=args.keep_name,
+                old_text=args.old_text,
+                new_text=args.new_text,
+                continue_sequence=args.continue_sequence,
+                preview=args.preview,
+            )
+
+    run_cli(_run)
 
 if __name__ == "__main__":
     main()

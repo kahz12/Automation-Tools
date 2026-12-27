@@ -1,26 +1,44 @@
-import html
-import time
-import random
-import sqlite3
-import re
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Optional, Dict, Any, Iterator
+import html
+import random
+import re
+import sqlite3
+import time
+from typing import Any, Dict, Iterator, Optional
 from urllib.parse import urlparse
 
-import requests
-from bs4 import BeautifulSoup
 from rich.markup import escape
 
-from automation_tools.core.logger import get_logger, console, print_success, print_warning
+from automation_tools.core import cancel, net
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.config import load_json_config, state_path
+from automation_tools.core.logger import console, get_logger, print_error, print_success, print_warning
+from automation_tools.core.registry import missing_extra_message
+from automation_tools.core.result import ToolResult, record_result
+
+try:
+    import requests
+    from bs4 import BeautifulSoup
+    HAS_WEB_DEPS = True
+except ImportError:
+    requests = None  # type: ignore[assignment]
+    BeautifulSoup = Any  # type: ignore[misc,assignment]
+    HAS_WEB_DEPS = False
 
 logger = get_logger()
 
-# ─── Paths ───
-DB_FILE = state_path("historial_precios.db")
+# ─── Paths (resolved lazily so importing monitor touches nothing on disk) ───
+DB_FILE: Optional[str] = None
+
+
+def _db_file() -> str:
+    return DB_FILE or state_path("historial_precios.db")
+
+
+def _host_matches(url: str, keyword: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return keyword in host
 
 # ─── Rate limiting by domain ───
 # Minimum time between requests to the same host (seconds).
@@ -63,7 +81,7 @@ def _db() -> Iterator[sqlite3.Connection]:
     Reads commit too. That is a no-op when no write is pending, and it keeps
     every caller down to one line.
     """
-    conn = sqlite3.connect(DB_FILE)
+    conn = sqlite3.connect(_db_file())
     try:
         yield conn
         conn.commit()
@@ -168,11 +186,17 @@ def mostrar_historial() -> None:
 
 def send_telegram(token: str, chat_id: str, message: str) -> None:
     """Sends an HTML message through the Telegram Bot API."""
-    if not token or not chat_id:
+    if not token or not chat_id or not HAS_WEB_DEPS:
         return
     try:
         url = f"https://api.telegram.org/bot{token}/sendMessage"
-        requests.post(url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"}, timeout=10)
+        cancel.interruptible(
+            lambda: requests.post(
+                url,
+                json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"},
+                timeout=10,
+            )
+        )
         logger.info(f"Telegram sent: {message[:60]}...")
     except requests.RequestException as e:
         logger.error(f"Telegram error: {e}")
@@ -191,19 +215,31 @@ def send_notification(title: str, message: str, settings: Dict[str, Any]) -> Non
 # ─── Price Utilities ───
 
 def clean_price(price_str: str, settings: Dict[str, Any]) -> Optional[float]:
-    """Parses a raw price string into a float, honouring the separators in `settings`."""
+    """Parses a raw positive price string into a float, honouring ``settings`` separators.
+
+    Rejects leading negative signs (e.g. discount badges like ``"-15%"``) and
+    extracts the first price value from ranges (e.g. ``"$19.99 - $29.99"``).
+    """
     if not price_str:
+        return None
+    stripped = price_str.strip()
+    if re.match(r"^[-−]\s*\d", stripped):
         return None
     dec_sep = settings.get("decimal_separator", ".")
     tho_sep = settings.get("thousands_separator", ",")
-    # Remove everything except digits and separators
-    clean = re.sub(r"[^\d" + re.escape(dec_sep) + re.escape(tho_sep) + r"-]", "", price_str)
-    # Convert to standard float format (using '.' as decimal separator)
-    clean = clean.replace(tho_sep, "").replace(dec_sep, ".")
+    pattern = (
+        r"\d+(?:" + re.escape(tho_sep) + r"\d{3})*(?:" + re.escape(dec_sep) + r"\d+)?"
+        r"|\d+(?:" + re.escape(dec_sep) + r"\d+)?"
+    )
+    match = re.search(pattern, stripped)
+    if not match:
+        return None
+    clean = match.group(0).replace(tho_sep, "").replace(dec_sep, ".")
     try:
-        return float(clean)
+        value = float(clean)
     except ValueError:
         return None
+    return value if value > 0 else None
 
 
 def format_price(value: float, settings: Dict[str, Any]) -> str:
@@ -298,14 +334,15 @@ def _schema_price(raw: str) -> Optional[float]:
 
 
 def check_amazon(soup: BeautifulSoup, settings: Dict[str, Any]) -> Optional[float]:
-    """Scrapes Amazon for a product price using common CSS selectors.
-    """
+    """Scrapes Amazon for a product price, preserving cents whenever available."""
+    # Prefer complete price strings (.a-offscreen / priceblock) before falling
+    # back to split whole+fraction elements so "$99.99" is not truncated to 99.0.
     selectors = [
-        "span.a-price-whole",
+        "span[data-a-color='price'] .a-offscreen",
+        ".a-price .a-offscreen",
         ".a-offscreen",
         "#priceblock_ourprice",
         "#priceblock_dealprice",
-        "span[data-a-color='price'] .a-offscreen",
     ]
     for selector in selectors:
         el = soup.select_one(selector)
@@ -313,6 +350,17 @@ def check_amazon(soup: BeautifulSoup, settings: Dict[str, Any]) -> Optional[floa
             price = clean_price(el.text, settings)
             if price:
                 return price
+
+    whole = soup.select_one("span.a-price-whole")
+    if whole:
+        raw = whole.text.strip().rstrip(".,")
+        frac = soup.select_one("span.a-price-fraction")
+        dec_sep = settings.get("decimal_separator", ".")
+        if frac and frac.text.strip().isdigit():
+            raw = f"{raw}{dec_sep}{frac.text.strip()}"
+        price = clean_price(raw, settings)
+        if price:
+            return price
     return None
 
 
@@ -363,16 +411,45 @@ def evaluar_alertas(product: Dict[str, Any], precio_actual: float, settings: Dic
 def detect_stock(soup: BeautifulSoup, price: Optional[float]) -> Optional[bool]:
     """Heuristic stock state: False on out-of-stock wording, True when there is a price.
 
-    None when neither is there. A missing price usually means the scraper does
-    not match the page (a redesign, a captcha), not that the product sold out,
-    and reporting it as out of stock would send a false alert followed by a
-    false "back in stock" the next time the price was found.
+    Checks dedicated availability containers first so customer reviews or
+    related-product carousels mentioning "out of stock" do not cause false alerts.
     """
-    page_text = soup.get_text(" ", strip=True).lower()
-    signals_out = [
+    signals_out = (
         "out of stock", "sin stock", "agotado", "no disponible",
         "currently unavailable", "producto no disponible", "sin existencias",
-    ]
+    )
+    focused = soup.select(
+        "#availability, .ui-pdp-stock-information, .ui-pdp-buybox, "
+        "[id*='availability'], [class*='stock-status'], [class*='availability']"
+    )
+    if focused:
+        focused_text = " ".join(node.get_text(" ", strip=True).lower() for node in focused)
+        if any(s in focused_text for s in signals_out):
+            return False
+        if price is not None:
+            return True
+
+    # Fallback when the page has no standard availability container: exclude
+    # noisy sections (reviews, related items, footer/nav) before scanning text.
+    noise_selectors = (
+        "nav", "footer", "script", "style",
+        "[id*='review']", "[class*='review']",
+        "[id*='related']", "[class*='related']",
+        "[class*='carousel']", "[class*='recommend']",
+    )
+    noisy_ids = {id(node) for sel in noise_selectors for node in soup.select(sel)}
+    parts: list[str] = []
+    for text_node in soup.find_all(string=True):
+        parent = getattr(text_node, "parent", None)
+        skip = False
+        while parent is not None:
+            if id(parent) in noisy_ids:
+                skip = True
+                break
+            parent = getattr(parent, "parent", None)
+        if not skip:
+            parts.append(str(text_node))
+    page_text = " ".join(parts).lower()
     if any(s in page_text for s in signals_out):
         return False
     return True if price is not None else None
@@ -411,7 +488,7 @@ _ML_VERIFICATION_PATH = "/gz/account-verification"
 
 def _ml_block_reason(url: str, response: Any) -> Optional[str]:
     """Why MercadoLibre refused to show the product, or None if it did not."""
-    if "mercadolibre" not in url:
+    if not _host_matches(url, "mercadolibre"):
         return None
     if _ML_VERIFICATION_PATH in (response.url or ""):
         return "asked for an account verification instead of showing the product"
@@ -439,13 +516,8 @@ class _NoPrice(Exception):
 
 
 def _api_price(url: str, access_token: str) -> Optional[float]:
-    """MercadoLibre's API price, when there is a token for it; None otherwise.
-
-    With a token, MercadoLibre's API goes before the page. It answers when the
-    store blocks scrapers, which is exactly when the page request fails, and
-    the token is meant for that case.
-    """
-    item_id = extract_ml_item_id(url) if "mercadolibre" in url else None
+    """MercadoLibre's API price, when there is a token for it; None otherwise."""
+    item_id = extract_ml_item_id(url) if _host_matches(url, "mercadolibre") else None
     if not (item_id and access_token):
         return None
     price = cancel.interruptible(lambda: check_mercadolibre_api(item_id, access_token))
@@ -458,19 +530,21 @@ def _product_page(url: str, nombre: str, price: Optional[float],
                   has_token: bool) -> Optional[BeautifulSoup]:
     """The product page, parsed, or None when it cannot tell anything more.
 
-    With a price already in hand (from the API) the page is only asked for
-    the stock, so failing to get it is not an error. Without one, a page that
-    cannot be read raises _NoPrice once the reason is on screen, and a network
-    error propagates to check_price.
+    Enforces SSRF validation and bounded response size before parsing HTML.
     """
+    net.validate_public_url(url)
     try:
         response = cancel.interruptible(
-            lambda: requests.get(url, headers=get_headers(), timeout=15)
+            lambda: requests.get(url, headers=get_headers(), timeout=15, stream=True)
         )
     except requests.RequestException:
         if price is None:
             raise
         return None  # the API already gave the price; the page was only for stock
+
+    final_url = getattr(response, "url", None)
+    if isinstance(final_url, str) and final_url:
+        net.validate_public_url(final_url)
 
     blocked = _ml_block_reason(url, response)
     if blocked:
@@ -481,7 +555,11 @@ def _product_page(url: str, nombre: str, price: Optional[float],
         logger.info(f"{nombre}: MercadoLibre {blocked}; stock not checked")
         return None
     if response.status_code == 200:
-        return BeautifulSoup(response.content, "html.parser")
+        raw = net.read_bounded_bytes(response)
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+        return BeautifulSoup(raw, "html.parser")
     if price is None:
         console.print(f"     [yellow]⚠️  HTTP {response.status_code}[/yellow]")
         logger.warning(f"{nombre}: HTTP {response.status_code}")
@@ -491,9 +569,9 @@ def _product_page(url: str, nombre: str, price: Optional[float],
 
 def _scraped_price(url: str, soup: BeautifulSoup, settings: Dict[str, Any]) -> Optional[float]:
     """The price read off the page by the scraper for its store, if there is one."""
-    if "mercadolibre" in url:
+    if _host_matches(url, "mercadolibre"):
         return check_mercadolibre(url, soup, settings)
-    if "amazon" in url:
+    if _host_matches(url, "amazon"):
         return check_amazon(soup, settings)
     return None
 
@@ -549,10 +627,13 @@ def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
 
 
 def run_price_monitor_job() -> bool:
-    """Executes a single round of price monitoring for all configured products.
-    """
+    """Executes a single round of price monitoring for all configured products."""
+    if not HAS_WEB_DEPS:
+        print_error(missing_extra_message("web", "requests/beautifulsoup4"))
+        return False
+
     init_db()
-    
+
     console.print(f"\n[cyan]{'═'*50}[/cyan]")
     console.print(f"  [bold]Check round:[/bold] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     console.print(f"[cyan]{'═'*50}[/cyan]")
@@ -570,6 +651,7 @@ def run_price_monitor_job() -> bool:
         check_price(product, settings)
 
     print_success(f"Check complete — {len(products)} product(s)\n")
+    record_result(ToolResult(ok=True, data={"products_checked": len(products)}))
     return True
 
 
@@ -591,25 +673,22 @@ def run_continuous_monitor(interval_minutes: int = 60) -> int:
         return 130
 
 
-def main():
-    """Main entry point for the price monitor CLI.
-    """
+def main() -> None:
+    """Main entry point for the price monitor CLI."""
     parser = ArgumentParser(description="Price Monitor v2.0")
     parser.add_argument("--now",       action="store_true", help="Run an immediate check")
     parser.add_argument("--historial", action="store_true", help="View price history")
     parser.add_argument("--interval",  type=int_range(1), default=60, help="Interval in minutes (default: 60)")
     args = parser.parse_args()
 
-    try:
+    def _run() -> Any:
         if args.historial:
-            result = mostrar_historial()
-        elif args.now:
-            result = run_price_monitor_job()
-        else:
-            result = run_continuous_monitor(args.interval)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+            return mostrar_historial()
+        if args.now:
+            return run_price_monitor_job()
+        return run_continuous_monitor(args.interval)
+
+    run_cli(_run)
 
 if __name__ == "__main__":
     main()

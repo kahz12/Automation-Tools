@@ -1,7 +1,7 @@
 from contextlib import suppress
 import os
 from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code
+from automation_tools.core.cli import ArgumentParser
 import re
 from collections import Counter
 from typing import Dict, Optional, List, Tuple
@@ -129,7 +129,10 @@ def get_project_tree(directory: str, ignore_dirs: Optional[List[str]] = None) ->
 def read_key_files(directory: str, max_files: int = 10) -> str:
     """Concatenates the most telling project files, capped at `max_files` so the prompt stays within token limits."""
     key_extensions = ['.py', '.js', '.html', '.md', '.json', '.txt', '.sh', '.yml', '.yaml', '.ts', '.go', '.rs', '.cpp', '.h', '.java']
-    important_files = ['requirements.txt', 'package.json', 'Dockerfile', 'main.py', 'app.py', 'index.js', 'cargo.toml', 'go.mod']
+    important_files = [
+        'pyproject.toml', 'requirements.txt', 'package.json', 'Dockerfile',
+        'main.py', 'app.py', 'index.js', 'Cargo.toml', 'go.mod',
+    ]
     ignored_dirs = {'.git', 'venv', 'env', 'node_modules', '__pycache__', '.venv', '.idea', '.vscode'}
 
     content: List[str] = []
@@ -170,7 +173,7 @@ def read_key_files(directory: str, max_files: int = 10) -> str:
     return "".join(content)
 
 
-def generate_toc(markdown: str) -> str:
+def generate_toc(markdown: str, *, heading: str = "Table of Contents") -> str:
     """Builds a GitHub-flavoured table of contents from the ## and ### headings."""
     lines = markdown.splitlines()
     toc: List[str] = []
@@ -181,20 +184,19 @@ def generate_toc(markdown: str) -> str:
         level = len(m.group(1))
         title = m.group(2).strip()
         # Skip self-referencing TOC titles
-        if title.lower() in {"tabla de contenidos", "tabla de contenido", "contents", "toc"}:
+        if title.lower() in {"tabla de contenidos", "tabla de contenido", "table of contents", "contents", "toc"}:
             continue
         slug = re.sub(r"[^\w\s-]", "", title).strip().lower().replace(" ", "-")
         indent = "  " * (level - 2)
         toc.append(f"{indent}- [{title}](#{slug})")
     if not toc:
         return ""
-    return "## Table of Contents\n\n" + "\n".join(toc) + "\n"
+    return f"## {heading}\n\n" + "\n".join(toc) + "\n"
 
 
-def _inject_toc(markdown: str) -> str:
-    """Inserts a Table of Contents right after the first H1 title.
-    """
-    toc = generate_toc(markdown)
+def _inject_toc(markdown: str, *, heading: str = "Table of Contents") -> str:
+    """Inserts a Table of Contents right after the first H1 title."""
+    toc = generate_toc(markdown, heading=heading)
     if not toc:
         return markdown
     lines = markdown.splitlines()
@@ -212,8 +214,11 @@ def _inject_toc(markdown: str) -> str:
 def run_readme_generator(directory: str, api_key: Optional[str] = None,
                          out_path: str = "README_generado.md",
                          provider: Optional[str] = None,
-                         model: Optional[str] = None) -> bool:
+                         model: Optional[str] = None,
+                         lang: str = "Spanish") -> bool:
     """Analyses a project and has the AI write a README to `out_path`."""
+    from automation_tools.core.result import ToolResult, record_result
+
     if not os.path.isdir(directory):
         print_error(f"The directory '{directory}' does not exist.")
         return False
@@ -236,7 +241,7 @@ def run_readme_generator(directory: str, api_key: Optional[str] = None,
     # Language-specific setup hints
     lang_hint = ""
     if language.lower().startswith("python"):
-        lang_hint = "Include virtual environment (venv) and `pip install -r requirements.txt` section."
+        lang_hint = "Include virtual environment (venv) and `pip install` commands matching pyproject.toml or requirements.txt."
     elif "node" in language.lower() or "javascript" in language.lower() or "typescript" in language.lower():
         lang_hint = "Include `npm install` / `npm run` commands based on package.json scripts."
     elif "rust" in language.lower():
@@ -246,7 +251,11 @@ def run_readme_generator(directory: str, api_key: Optional[str] = None,
     elif "java" in language.lower():
         lang_hint = "Include Maven/Gradle commands as appropriate."
 
-    instruction = f"""You are an expert developer. Write a complete, professional, and well-structured README.md (in Spanish) for the following project.
+    target_lang = (lang or "Spanish").strip()
+    is_spanish = target_lang.lower() in ("es", "esp", "spanish", "español", "espanol")
+    toc_heading = "Tabla de Contenidos" if is_spanish else "Table of Contents"
+
+    instruction = f"""You are an expert developer. Write a complete, professional, and well-structured README.md (in {target_lang}) for the following project.
 
 Primary language: {language}. {lang_hint}
 
@@ -265,13 +274,11 @@ Final instructions:
 - DO NOT wrap your response in ```markdown blocks (just raw Markdown).
 - DO NOT include a table of contents; it will be added automatically."""
 
-    prompt = f"Folder Structure (real tree):\n{tree}\n\nCode and Key Files:\n{code_context[:50000]}"
+    prompt_text = f"Folder Structure (real tree):\n{tree}\n\nCode and Key Files:\n{code_context[:50000]}"
 
-    readme_content = ai.generate_text(prompt, system=instruction)
+    readme_content = ai.generate_text(prompt_text, system=instruction)
 
     if readme_content:
-        # Models sometimes wrap the whole README in a ```markdown fence even
-        # though the prompt asks for raw Markdown; unwrap it.
         if readme_content.startswith("```markdown"):
             readme_content = readme_content[11:]
         elif readme_content.startswith("```"):
@@ -281,37 +288,47 @@ Final instructions:
             readme_content = readme_content[:-3]
 
         readme_content = readme_content.strip()
-        readme_content = _inject_toc(readme_content)
+        readme_content = _inject_toc(readme_content, heading=toc_heading)
 
         try:
-            with open(out_path, "w", encoding="utf-8") as f:
+            with fs.atomic_write(out_path, mode="w", encoding="utf-8") as f:
                 f.write(readme_content)
             print_success(f"README generated and saved at: {out_path}")
         except OSError as e:
             print_error(f"Error saving file: {e}")
             return False
+        record_result(ToolResult(
+            ok=True,
+            data={"language": language, "output_lang": target_lang, "provider": getattr(ai, "name", provider or "unknown")},
+            files=[out_path],
+            text=readme_content,
+        ))
         return True
     print_error("The AI returned no README content.")
     return False
 
 
-def main():
-    """Main entry point for the README generator CLI.
-    """
+def main() -> None:
+    """Main entry point for the README generator CLI."""
+    from automation_tools.core.cli import run_cli
+
     parser = ArgumentParser(description="AI-powered Automatic README Generator")
     parser.add_argument("directory", help="Project directory to analyze")
     parser.add_argument("--key", help="API key for the chosen provider (optional)")
     parser.add_argument("--out", default="README_generado.md", help="Output file path")
     parser.add_argument("--provider", help="AI provider (default: $AI_PROVIDER, or gemini)")
     parser.add_argument("--model", help="Override the provider's default model")
+    parser.add_argument("--lang", default="Spanish", help="Output language (e.g. Spanish, English)")
     args = parser.parse_args()
 
-    try:
-        result = run_readme_generator(args.directory, args.key, args.out,
-                                      provider=args.provider, model=args.model)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    run_cli(lambda: run_readme_generator(
+        args.directory,
+        args.key,
+        args.out,
+        provider=args.provider,
+        model=args.model,
+        lang=args.lang,
+    ))
 
 
 if __name__ == "__main__":

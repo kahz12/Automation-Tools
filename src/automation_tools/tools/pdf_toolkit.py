@@ -1,11 +1,11 @@
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code
 import os
 from typing import List, Optional
 
-
-from automation_tools.core import prompt
+from automation_tools.core import cancel, fs, prompt
+from automation_tools.core.cli import ArgumentParser, run_cli
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
+from automation_tools.core.registry import missing_extra_message
+from automation_tools.core.result import ToolResult, record_result
 
 # Manipulate existing PDF files: merge, split, extract pages, rotate, and
 # encrypt / decrypt. Built entirely on `pypdf` (pure Python, no external
@@ -21,7 +21,7 @@ except ImportError:
 # ── helpers ──────────────────────────────────────────────────────────────────
 def _require_pypdf() -> bool:
     if not HAS_PYPDF:
-        print_error("Missing 'pypdf'. Install it with 'pip install pypdf'.")
+        print_error(missing_extra_message("pdf", "pypdf"))
         return False
     return True
 
@@ -84,9 +84,11 @@ def _parse_pages(spec: str, total: int) -> List[int]:
 
 
 def _write(writer: "PdfWriter", output_path: str) -> bool:
+    """Writes atomically so `--out == input_path` never truncates the source before reading."""
     try:
-        with open(output_path, "wb") as fh:
+        with fs.atomic_write(output_path, mode="wb") as fh:
             writer.write(fh)
+        record_result(ToolResult(ok=True, files=[output_path]))
         return True
     except OSError as e:
         print_error(f"Could not write '{output_path}': {e}")
@@ -102,7 +104,7 @@ def run_pdf_merge(inputs: str, output_path: str) -> bool:
         files = sorted(
             os.path.join(inputs, f)
             for f in os.listdir(inputs)
-            if f.lower().endswith(".pdf")
+            if f.lower().endswith(".pdf") and os.path.isfile(os.path.join(inputs, f))
         )
     else:
         files = [p.strip() for p in inputs.split(",") if p.strip()]
@@ -320,7 +322,7 @@ def main() -> None:
 
     p_rotate = sub.add_parser("rotate", help="Rotate pages clockwise.")
     p_rotate.add_argument("input", help="Input PDF path.")
-    p_rotate.add_argument("angle", type=int, help="90, 180 or 270.")
+    p_rotate.add_argument("angle", type=int, choices=[90, 180, 270], help="90, 180 or 270.")
     p_rotate.add_argument("--pages", help="1-based selection (default: all pages).")
     p_rotate.add_argument("--out", help="Output PDF path.")
 
@@ -334,27 +336,35 @@ def main() -> None:
     p_dec.add_argument("password", nargs="?", help="Current password (prompted hidden if omitted).")
     p_dec.add_argument("--out", help="Output PDF path.")
 
+    for sub_parser in (p_merge, p_split, p_extract, p_rotate, p_enc, p_dec):
+        sub_parser.add_argument(
+            "-y", "--yes", action="store_true",
+            help="Approve overwrite confirmations without prompting.",
+        )
+
     args = parser.parse_args()
-    try:
-        if args.command == "merge":
-            result = run_pdf_merge(args.inputs, args.output)
-        elif args.command == "split":
-            result = run_pdf_split(args.input, output_dir=args.out_dir)
-        elif args.command == "extract":
-            result = run_pdf_extract(args.input, args.pages, output_path=args.out)
-        elif args.command == "rotate":
-            result = run_pdf_rotate(args.input, args.angle, pages=args.pages, output_path=args.out)
-        elif args.command == "encrypt":
-            import getpass
-            pw = args.password if args.password is not None else getpass.getpass("Password to set: ")
-            result = run_pdf_encrypt(args.input, pw, output_path=args.out)
-        else:
-            import getpass
-            pw = args.password if args.password is not None else getpass.getpass("PDF password: ")
-            result = run_pdf_decrypt(args.input, pw, output_path=args.out)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+
+    def _run() -> bool:
+        with prompt.auto_yes(args.yes):
+            if args.command == "merge":
+                return run_pdf_merge(args.inputs, args.output)
+            if args.command == "split":
+                return run_pdf_split(args.input, output_dir=args.out_dir)
+            if args.command == "extract":
+                return run_pdf_extract(args.input, args.pages, output_path=args.out)
+            if args.command == "rotate":
+                return run_pdf_rotate(args.input, args.angle, pages=args.pages, output_path=args.out)
+            if args.command == "encrypt":
+                pw = args.password if args.password is not None else prompt.get_secret("Password to set: ")
+                if not pw:
+                    return False
+                return run_pdf_encrypt(args.input, pw, output_path=args.out)
+            pw = args.password if args.password is not None else prompt.get_secret("PDF password: ")
+            if not pw:
+                return False
+            return run_pdf_decrypt(args.input, pw, output_path=args.out)
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

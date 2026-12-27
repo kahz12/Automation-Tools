@@ -1,19 +1,16 @@
-import os
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code, int_range
-import csv
-import json
-import shutil
-import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
-from contextlib import suppress
+import os
+import shutil
+import time
 from typing import Iterable, List, Optional, Tuple
 
 from rich.table import Table
 
-from automation_tools.core import fs
-from automation_tools.core import prompt
+from automation_tools.core import cancel, fs, prompt
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
+from automation_tools.core.fs import human_size
 from automation_tools.core.logger import (
     console,
     print_error,
@@ -21,6 +18,8 @@ from automation_tools.core.logger import (
     print_success,
     print_warning,
 )
+from automation_tools.core.report import export_json, export_rows, is_csv
+from automation_tools.core.result import ToolResult, record_result
 
 # Finds junk (caches, build artifacts), oversized files and stale ones, and can
 # delete them. Dry-run unless told otherwise.
@@ -151,17 +150,6 @@ def _unique_items(items: Iterable[CleanItem]) -> List[CleanItem]:
     return unique
 
 
-def human_size(n: int) -> str:
-    """Converts a byte count into a human-readable string (e.g., 1.5 GB)."""
-    units = ["B", "KB", "MB", "GB", "TB"]
-    size = float(n)
-    for unit in units:
-        if size < 1024 or unit == units[-1]:
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{n} B"
-
-
 def dir_size(path: str) -> int:
     """Calculates the total size of a directory by summing all its files."""
     total = 0
@@ -189,7 +177,6 @@ def scan(
     report = ScanReport()
     large_bytes = large_mb * 1024 * 1024
     old_cutoff = time.time() - old_days * 86400
-    junk_paths: List[str] = []
 
     print_step(f"Scanning: [bold]{directory}[/bold]")
 
@@ -206,7 +193,6 @@ def scan(
                     continue
                 size = dir_size(full)
                 report.junk.append(CleanItem(full, size, "junk", is_dir=True))
-                junk_paths.append(full + os.sep)
             # Prune junk directories from further traversal to save time and avoid duplicates.
             dirs[:] = [d for d in dirs if d not in JUNK_DIRS]
 
@@ -227,10 +213,6 @@ def scan(
                     report.junk.append(
                         CleanItem(fp, os.path.getsize(fp), "junk", is_dir=False)
                     )
-                continue
-
-            # Skip files already accounted for within a detected junk directory.
-            if any(fp.startswith(j) for j in junk_paths):
                 continue
 
             try:
@@ -319,33 +301,24 @@ def delete_items(items: Iterable[CleanItem]) -> int:
 
 
 def export_report(report: ScanReport, out_path: str) -> None:
-    """Exports the scan results to a JSON or CSV file for external analysis."""
-    items = [
-        {"path": i.path, "size_bytes": i.size, "reason": i.reason, "is_dir": i.is_dir}
-        for i in report.all_items()
-    ]
-    try:
-        ext = os.path.splitext(out_path)[1].lower()
-        if ext == ".csv":
-            with open(out_path, "w", encoding="utf-8", newline="") as f:
-                writer = csv.DictWriter(f, fieldnames=["path", "size_bytes", "reason", "is_dir"])
-                writer.writeheader()
-                writer.writerows(items)
-        else:
-            with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(
-                    {
-                        "timestamp": datetime.now().isoformat(timespec="seconds"),
-                        "total_bytes": report.total_bytes(),
-                        "items": items,
-                    },
-                    f,
-                    indent=2,
-                    ensure_ascii=False,
-                )
-        print_success(f"Report exported to: {out_path}")
-    except (OSError, TypeError, ValueError) as e:  # write failure or a value JSON cannot encode
-        print_error(f"Failed to export report: {e}")
+    """Exports the scan results to a JSON or CSV file with formula-injection protection."""
+    all_items = report.all_items()
+    if is_csv(out_path):
+        rows = [[i.path, i.size, i.reason, i.is_dir] for i in all_items]
+        export_rows(out_path, ["path", "size_bytes", "reason", "is_dir"], rows)
+    else:
+        items = [
+            {"path": i.path, "size_bytes": i.size, "reason": i.reason, "is_dir": i.is_dir}
+            for i in all_items
+        ]
+        export_json(
+            out_path,
+            {
+                "timestamp": datetime.now().isoformat(timespec="seconds"),
+                "total_bytes": report.total_bytes(),
+                "items": items,
+            },
+        )
 
 
 def run_space_cleaner(
@@ -393,6 +366,11 @@ def run_space_cleaner(
 
     if not apply:
         print_warning("Simulation mode (dry-run). Nothing was deleted.")
+        record_result(ToolResult(
+            ok=True,
+            data={"total_bytes": report.total_bytes(), "items": len(report.all_items()), "dry_run": True, "deleted": 0},
+            files=[export_path] if export_path else [],
+        ))
         return True
 
     # By default, only safe junk/cache is considered for auto-deletion.
@@ -404,6 +382,7 @@ def run_space_cleaner(
 
     if not to_delete:
         print_warning("No items selected for deletion.")
+        record_result(ToolResult(ok=True, data={"total_bytes": report.total_bytes(), "deleted": 0}))
         return True
 
     confirm = prompt.confirm(
@@ -412,6 +391,11 @@ def run_space_cleaner(
     )
     if not confirm:
         print_warning("Cancelled. Nothing was deleted.")
+        record_result(ToolResult(
+            ok=True,
+            data={"total_bytes": report.total_bytes(), "deleted": 0, "cancelled": True},
+            warnings=["Confirmation declined; nothing was deleted. Pass --yes to approve non-interactively."],
+        ))
         return True
 
     deleted = delete_items(to_delete)
@@ -425,10 +409,16 @@ def run_space_cleaner(
             f"[bold]after:[/bold] {human_size(free_after)}  "
             f"([green]+{human_size(real_freed)} freed[/green])"
         )
-    return deleted == len(to_delete)
+    ok = deleted == len(to_delete)
+    record_result(ToolResult(
+        ok=ok,
+        data={"deleted": deleted, "selected": len(to_delete), "total_bytes": report.total_bytes()},
+        files=[export_path] if export_path else [],
+    ))
+    return ok
 
 
-def main():
+def main() -> None:
     """CLI entry point for standalone use of the Space Cleaner."""
     parser = ArgumentParser(
         description="Space Cleaner: Detects cache, junk, large, and old files."
@@ -461,6 +451,11 @@ def main():
         help="Apply deletion (defaults to dry-run)",
     )
     parser.add_argument(
+        "-y", "--yes",
+        action="store_true",
+        help="Approve deletion confirmations without prompting",
+    )
+    parser.add_argument(
         "--all",
         action="store_true",
         help="When applying, also delete large and old files (not just cache)",
@@ -471,21 +466,21 @@ def main():
     )
     args = parser.parse_args()
 
-    try:
-        result = run_space_cleaner(
-            directory=args.directory,
-            large_mb=args.large,
-            old_days=args.old,
-            find_junk=not args.no_junk,
-            find_large=not args.no_large,
-            find_old=not args.no_old,
-            apply=args.apply,
-            delete_large_and_old=args.all,
-            export_path=args.export,
-        )
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    def _run() -> bool:
+        with prompt.auto_yes(args.yes):
+            return run_space_cleaner(
+                directory=args.directory,
+                large_mb=args.large,
+                old_days=args.old,
+                find_junk=not args.no_junk,
+                find_large=not args.no_large,
+                find_old=not args.no_old,
+                apply=args.apply,
+                delete_large_and_old=args.all,
+                export_path=args.export,
+            )
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

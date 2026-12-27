@@ -1,12 +1,14 @@
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code, int_range
+from datetime import datetime
 import os
 import re
-from datetime import datetime
 from typing import Callable, Dict, Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
+from automation_tools.core import cancel, fs, net
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
+from automation_tools.core.registry import missing_extra_message
+from automation_tools.core.result import ToolResult, record_result
 
 # Fetch a web page, strip away the chrome (nav, ads, scripts…), isolate the
 # main article and save it as clean Markdown or plain text. Built only on
@@ -44,34 +46,25 @@ MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB max HTML download
 
 # ── fetching ─────────────────────────────────────────────────────────────────
 def _fetch(url: str, timeout: int, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
-    """Download a page as text, with a browser-like UA, scheme check, and size cap."""
-    from urllib.parse import urlparse
-
-    parsed = urlparse(url)
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"Unsupported or invalid URL: {url}")
-
-    with requests.get(
+    """Download a page as text, with SSRF checks, redirect validation, and size cap."""
+    resp = net.safe_get(
         url,
+        getter=requests.get,
         headers={"User-Agent": USER_AGENT, "Accept-Language": "en,es;q=0.8"},
         timeout=timeout,
         stream=True,
-    ) as resp:
+    )
+    try:
         resp.raise_for_status()
-        chunks = []
-        total = 0
-        for chunk in resp.iter_content(chunk_size=65536):
-            if not chunk:
-                continue
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError(f"Page exceeds maximum allowed size ({max_bytes} bytes)")
-            chunks.append(chunk)
-        raw = b"".join(chunks)
+        raw = net.read_bounded_bytes(resp, max_bytes=max_bytes)
         encoding = resp.encoding
         if not encoding or encoding.lower() == "iso-8859-1":
             encoding = resp.apparent_encoding or encoding or "utf-8"
         return raw.decode(encoding, errors="replace")
+    finally:
+        close = getattr(resp, "close", None)
+        if callable(close):
+            close()
 
 
 # ── content isolation ────────────────────────────────────────────────────────
@@ -86,18 +79,6 @@ def _attr_blob(node: "Tag") -> str:
     else:
         classes = str(raw_classes or "")
     return classes + " " + str(node.get("id") or "")
-
-
-def _score(node: "Tag") -> float:
-    """Heuristic: paragraph text length, boosted/penalised by class & id hints."""
-    paragraphs = node.find_all("p", recursive=True)
-    score = float(sum(len(p.get_text(strip=True)) for p in paragraphs))
-    blob = _attr_blob(node)
-    if _JUNK_HINT.search(blob):
-        score *= 0.3
-    if _CONTENT_HINT.search(blob):
-        score *= 1.5
-    return score
 
 
 def _score_candidates(soup: "BeautifulSoup") -> dict[int, float]:
@@ -204,21 +185,40 @@ def _md_code(node: "Tag", base_url: str, include_images: bool) -> str:
     return f"`{inner}`" if inner else ""
 
 
+_SAFE_LINK_SCHEMES = frozenset({"http", "https", "mailto", ""})
+
+
+def _safe_href(raw: str, base_url: str) -> str:
+    """Resolves a link against ``base_url`` and drops unsafe schemes (``javascript:``, ``data:``)."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    scheme = urlparse(cleaned).scheme.lower()
+    if scheme and scheme not in _SAFE_LINK_SCHEMES:
+        return ""
+    resolved = urljoin(base_url, cleaned)
+    if urlparse(resolved).scheme.lower() not in _SAFE_LINK_SCHEMES:
+        return ""
+    return resolved.replace(")", "%29").replace("(", "%28")
+
+
 def _md_link(node: "Tag", base_url: str, include_images: bool) -> str:
     inner = _md_children(node, base_url, include_images).strip() or str(node.get("title") or "")
-    href = str(node.get("href") or "")
-    if href:
-        href = urljoin(base_url, href)
-    return f"[{inner}]({href})" if inner and href else inner
+    href = _safe_href(str(node.get("href") or ""), base_url)
+    if not (inner and href):
+        return inner
+    escaped_inner = inner.replace("[", r"\[").replace("]", r"\]")
+    return f"[{escaped_inner}]({href})"
 
 
 def _md_image(node: "Tag", base_url: str, include_images: bool) -> str:
     if not include_images:
         return ""
-    src = str(node.get("src") or node.get("data-src") or "")
+    src = _safe_href(str(node.get("src") or node.get("data-src") or ""), base_url)
     if not src:
         return ""
-    return f"![{str(node.get('alt') or '')}]({urljoin(base_url, src)})"
+    alt = str(node.get("alt") or "").replace("[", r"\[").replace("]", r"\]")
+    return f"![{alt}]({src})"
 
 
 def _md_blockquote(node: "Tag", base_url: str, include_images: bool) -> str:
@@ -340,7 +340,7 @@ def run_web_clipper(
     `out_path`, the filename comes from the page title.
     """
     if not HAS_DEPS:
-        print_error("Missing dependencies. Install with 'pip install requests beautifulsoup4'.")
+        print_error(missing_extra_message("web", "requests/beautifulsoup4"))
         return False
 
     url = url.strip()
@@ -390,20 +390,29 @@ def run_web_clipper(
         console.print(document)
 
     # Persist if requested.
+    saved_path: Optional[str] = None
     if out_path or save:
         ext = ".txt" if fmt == "text" else ".md"
         target = out_path.strip() if out_path and out_path.strip() else f"{_slug(title)}{ext}"
         if not os.path.splitext(target)[1]:
             target += ext
         try:
-            with open(target, "w", encoding="utf-8") as fh:
+            with fs.atomic_write(target, mode="w", encoding="utf-8") as fh:
                 fh.write(document)
+            saved_path = target
             print_success(f"Saved to '{target}'  ({len(document)} chars)")
         except OSError as e:
             print_error(f"Could not write '{target}': {e}")
             return False
     else:
         print_success("Done. Enable 'Save to file' to keep a copy.")
+
+    record_result(ToolResult(
+        ok=True,
+        data={"title": title, "url": url, "format": fmt, "words": len(body.split())},
+        files=[saved_path] if saved_path else [],
+        text=document,
+    ))
     return True
 
 
@@ -419,18 +428,14 @@ def main() -> None:
     parser.add_argument("--timeout", type=int_range(1), default=20, help="Network timeout in seconds (default 20).")
     args = parser.parse_args()
 
-    try:
-        result = run_web_clipper(
-            args.url,
-            out_path=args.out,
-            fmt="text" if args.text else "markdown",
-            include_images=not args.no_images,
-            save=args.save,
-            timeout=args.timeout,
-        )
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    run_cli(lambda: run_web_clipper(
+        args.url,
+        out_path=args.out,
+        fmt="text" if args.text else "markdown",
+        include_images=not args.no_images,
+        save=args.save,
+        timeout=args.timeout,
+    ))
 
 
 if __name__ == "__main__":

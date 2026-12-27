@@ -1,10 +1,11 @@
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 import os
 import tempfile
 from typing import Any, List, cast
 
+from automation_tools.core import cancel
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
+from automation_tools.core.registry import missing_extra_message
 
 try:
     from PIL import Image
@@ -76,7 +77,7 @@ def convert_single_file(
             return False
 
         if not HAS_PILLOW:
-            print_error("Pillow is not installed. Install it with 'pip install Pillow'.")
+            print_error(missing_extra_message("images", "Pillow"))
             return False
 
         with Image.open(input_path) as img:
@@ -116,7 +117,11 @@ def run_image_converter(input_path: str, output_format: str, quality: int = 85) 
     if os.path.isdir(input_path):
         print_step(f"Processing directory: {input_path}")
         supported_extensions = ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tiff', '.gif')
-        files = [f for f in os.listdir(input_path) if f.lower().endswith(supported_extensions)]
+        files = [
+            f for f in os.listdir(input_path)
+            if f.lower().endswith(supported_extensions)
+            and os.path.isfile(os.path.join(input_path, f))
+        ]
 
         if not files:
             print_error("No supported images found in the directory.")
@@ -195,10 +200,8 @@ def run_pdf_to_image(input_path: str, output_format: str = "png", dpi: int = 200
         return False
 
 
-def main():
-    """Main entry point for the converter tool CLI.
-    Parses arguments and dispatches to appropriate conversion function.
-    """
+def main() -> None:
+    """Main entry point for the converter tool CLI."""
     parser = ArgumentParser(description="Converts an image or directory to a different format.")
     parser.add_argument("input_path", help="Path to the input file or directory.")
     parser.add_argument("output_format", help="Output format (png, jpg, webp, ...).")
@@ -207,14 +210,12 @@ def main():
     parser.add_argument("--dpi", type=int_range(1), default=200, help="DPI when rendering PDF (default 200).")
     args = parser.parse_args()
 
-    try:
+    def _run() -> bool:
         if args.from_pdf:
-            result = run_pdf_to_image(args.input_path, args.output_format, dpi=args.dpi)
-        else:
-            result = run_image_converter(args.input_path, args.output_format, quality=args.quality)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+            return run_pdf_to_image(args.input_path, args.output_format, dpi=args.dpi)
+        return run_image_converter(args.input_path, args.output_format, quality=args.quality)
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

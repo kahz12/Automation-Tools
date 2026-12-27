@@ -50,8 +50,11 @@ git clone https://github.com/kahz12/Automation-Tools.git
 cd Automation-Tools
 python3 -m venv venv
 source venv/bin/activate
-pip install -e .
+pip install -e ".[all]"     # full toolkit (or `pip install -e .` for minimal core CLI)
 ```
+
+Optional extras: `tui`, `ai`, `images`, `pdf`, `web`, `media`, `crypto`, `all`.
+`install.sh` installs `.[all]` by default and also supports `--minimal` or `--extras=tui,ai,pdf`.
 
 ## Quick start
 
@@ -115,14 +118,14 @@ settings, covered in the user guide.
 ## Development
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[all,dev]"
 pytest                       # offline test suite
-pyflakes src/ tests/
+ruff check src/ tests/
 mypy src/
 ```
 
-CI runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on Python 3.13
-on Windows and macOS.
+CI runs the suite on Python 3.11, 3.12, 3.13 and 3.14 on Linux (including a
+core-only job without optional extras), plus Python 3.13 on Windows and macOS.
 
 ## License
 

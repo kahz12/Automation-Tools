@@ -375,14 +375,15 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    ok = run_file_type_check(
+    from automation_tools.core.cli import run_cli
+
+    run_cli(lambda: run_file_type_check(
         path=args.path,
         recursive=not args.no_recursive,
         excludes=args.exclude,
         export_path=args.export,
         show_unknown=args.show_unknown,
-    )
-    raise SystemExit(0 if ok else 1)
+    ))
 
 
 if __name__ == "__main__":

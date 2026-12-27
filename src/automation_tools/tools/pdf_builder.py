@@ -1,17 +1,17 @@
 from contextlib import suppress
-from automation_tools.core import cancel, prompt
-from automation_tools.core.cli import ArgumentParser
 import csv
+from dataclasses import dataclass, field
 import os
 import re
 import shutil
 import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import tempfile
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import xml.etree.ElementTree as ET  # nosec B405 - safe here, see _parse_xml
 import zipfile
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from automation_tools.core import cancel, prompt
+from automation_tools.core.cli import ArgumentParser, run_cli
 from automation_tools.core.logger import (
     console,
     print_error,
@@ -19,6 +19,8 @@ from automation_tools.core.logger import (
     print_success,
     print_warning,
 )
+from automation_tools.core.registry import missing_extra_message
+from automation_tools.core.result import ToolResult, record_result
 
 # Build PDFs out of other things: one document, a pile of images, or a mixed
 # batch merged into a single file.
@@ -202,15 +204,25 @@ def read_docx(path: str) -> List[Block]:
 
 
 def read_odt(path: str) -> List[Block]:
-    """Headings, paragraphs, list items and tables out of an .odt."""
+    """Headings, paragraphs, list items and tables out of an .odt.
+
+    Walks the tree recursively instead of using flat ``root.iter()`` so table
+    cells and list items are emitted once rather than duplicated as standalone
+    paragraphs afterwards.
+    """
     with zipfile.ZipFile(path) as archive:
         root = _read_xml_from_zip(archive, "content.xml")
 
     blocks: List[Block] = []
-    seen_in_list: set = set()
+    h_tag = _q(_ODF_TEXT, "h")
+    list_tag = _q(_ODF_TEXT, "list")
+    p_tag = _q(_ODF_TEXT, "p")
+    table_tag = _q(_ODF_TABLE, "table")
+    row_tag = _q(_ODF_TABLE, "table-row")
+    cell_tag = _q(_ODF_TABLE, "table-cell")
 
-    for node in root.iter():
-        if node.tag == _q(_ODF_TEXT, "h"):
+    def _walk(node: ET.Element) -> None:
+        if node.tag == h_tag:
             text = "".join(node.itertext()).strip()
             if text:
                 level = node.get(_q(_ODF_TEXT, "outline-level")) or "1"
@@ -219,29 +231,34 @@ def read_odt(path: str) -> List[Block]:
                 except ValueError:
                     number = 1
                 blocks.append(Block(f"h{number}", text))
-        elif node.tag == _q(_ODF_TEXT, "list"):
-            for item in node.iter(_q(_ODF_TEXT, "p")):
+            return
+        if node.tag == list_tag:
+            for item in node.iter(p_tag):
                 text = "".join(item.itertext()).strip()
                 if text:
-                    seen_in_list.add(id(item))
                     blocks.append(Block("li", text))
-        elif node.tag == _q(_ODF_TEXT, "p"):
-            if id(node) in seen_in_list:
-                continue
-            text = "".join(node.itertext()).strip()
-            if text:
-                blocks.append(Block("p", text))
-        elif node.tag == _q(_ODF_TABLE, "table"):
+            return
+        if node.tag == table_tag:
             rows = []
-            for row in node.iter(_q(_ODF_TABLE, "table-row")):
+            for row in node.iter(row_tag):
                 cells = [
                     "".join(cell.itertext()).strip()
-                    for cell in row.findall(_q(_ODF_TABLE, "table-cell"))
+                    for cell in row.findall(cell_tag)
                 ]
                 if any(cells):
                     rows.append(cells)
             if rows:
                 blocks.append(Block("table", rows=rows))
+            return
+        if node.tag == p_tag:
+            text = "".join(node.itertext()).strip()
+            if text:
+                blocks.append(Block("p", text))
+            return
+        for child in node:
+            _walk(child)
+
+    _walk(root)
     return blocks
 
 
@@ -635,6 +652,10 @@ def document_to_pdf(src: str, out_path: str, use_libreoffice: bool = True,
         print_error(f"Could not read '{os.path.basename(src)}': {e}")
         return False
 
+    if not HAS_FPDF:
+        print_error(missing_extra_message("pdf", "fpdf2"))
+        return False
+
     if not quiet:
         console.print("  [dim]engine: Python (text only)[/dim]")
     title = os.path.splitext(os.path.basename(src))[0] if ext in OFFICE_EXTS else None
@@ -825,9 +846,6 @@ def run_pdf_builder(
         "images":   put a set of images into one PDF, one per page.
         "merge":    convert several inputs and join them into a single PDF.
     """
-    if not HAS_FPDF:
-        print_error("Missing 'fpdf2'. Install it with 'pip install fpdf2'.")
-        return False
     if page_size.lower() not in PAGE_SIZES:
         print_error(f"Unknown page size '{page_size}'. Use: {', '.join(PAGE_SIZES)}.")
         return False
@@ -838,8 +856,16 @@ def run_pdf_builder(
     if build is None:
         print_error(f"Unknown action: '{action}'. Use document, images or merge.")
         return False
-    return build(inputs, output, use_libreoffice=use_libreoffice, page_size=page_size,
-                 fit_to_page=fit_to_page)
+    if action == "images" and not HAS_PILLOW:
+        print_error(missing_extra_message("images", "Pillow"))
+        return False
+    if action == "merge" and not HAS_PYPDF:
+        print_error(missing_extra_message("pdf", "pypdf"))
+        return False
+    ok = build(inputs, output, use_libreoffice=use_libreoffice, page_size=page_size,
+               fit_to_page=fit_to_page)
+    record_result(ToolResult(ok=ok, data={"action": action}, files=[output] if (ok and output) else []))
+    return ok
 
 
 def main() -> None:
@@ -870,6 +896,10 @@ def main() -> None:
             "--page-size", default="a4", choices=list(PAGE_SIZES),
             help="Page size (default: a4).",
         )
+        sub_parser.add_argument(
+            "-y", "--yes", action="store_true",
+            help="Approve overwrite confirmations without prompting.",
+        )
     for sub_parser in (p_doc, p_merge):
         sub_parser.add_argument(
             "--no-libreoffice", action="store_true",
@@ -879,15 +909,18 @@ def main() -> None:
     args = parser.parse_args()
     raw = [args.input] if args.action == "document" else args.inputs
 
-    ok = run_pdf_builder(
-        action=args.action,
-        inputs=raw,
-        output=args.output,
-        use_libreoffice=not getattr(args, "no_libreoffice", False),
-        page_size=args.page_size,
-        fit_to_page=not getattr(args, "exact", False),
-    )
-    raise SystemExit(0 if ok else 1)
+    def _run() -> bool:
+        with prompt.auto_yes(args.yes):
+            return run_pdf_builder(
+                action=args.action,
+                inputs=raw,
+                output=args.output,
+                use_libreoffice=not getattr(args, "no_libreoffice", False),
+                page_size=args.page_size,
+                fit_to_page=not getattr(args, "exact", False),
+            )
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

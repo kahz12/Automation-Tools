@@ -1,10 +1,10 @@
 from contextlib import suppress
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 import os
 from typing import Any, Optional, Tuple
 
-from automation_tools.core import fs
+from automation_tools.core import cancel, fs
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
+from automation_tools.core.fs import human_size
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
 
 # Bulk operations over a single image or a whole folder, built only on Pillow
@@ -46,16 +46,6 @@ _FONT_CANDIDATES = (
     "/Library/Fonts/Arial.ttf",                                           # macOS
     "C:\\Windows\\Fonts\\arial.ttf",                                      # Windows
 )
-
-
-def human_size(n: int) -> str:
-    """Converts a byte count into a human-readable string (e.g. 1.5 MB)."""
-    size = float(n)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} GB"
 
 
 def _load_font(size: int) -> Any:
@@ -345,22 +335,18 @@ def main() -> None:
                         help="Watermark opacity 0-100 (default: 50).")
     args = parser.parse_args()
 
-    try:
-        result = run_batch_image_processor(
-            input_path=args.input_path,
-            operation=args.op,
-            output_dir=args.out_dir,
-            max_size=args.max_size,
-            scale_percent=args.scale,
-            quality=args.quality,
-            watermark_text=args.text,
-            wm_position=args.position,
-            wm_opacity=args.opacity,
-            recursive=args.recursive,
-        )
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    run_cli(lambda: run_batch_image_processor(
+        input_path=args.input_path,
+        operation=args.op,
+        output_dir=args.out_dir,
+        max_size=args.max_size,
+        scale_percent=args.scale,
+        quality=args.quality,
+        watermark_text=args.text,
+        wm_position=args.position,
+        wm_opacity=args.opacity,
+        recursive=args.recursive,
+    ))
 
 
 if __name__ == "__main__":

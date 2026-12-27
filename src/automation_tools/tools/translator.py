@@ -1,10 +1,11 @@
-import os
-from automation_tools.core.cli import ArgumentParser, exit_code
 import hashlib
+import os
 from typing import List, Optional
 
 from automation_tools.ai import AIProviderError, Capability, get_provider
-from automation_tools.core.logger import console, print_error, print_step, print_warning
+from automation_tools.core import cancel
+from automation_tools.core.cli import ArgumentParser
+from automation_tools.core.logger import console, print_error, print_step
 
 # Translates text files, subtitles and code comments through the configured AI
 # provider, keeping the original structure and formatting intact.
@@ -121,10 +122,12 @@ Strict Rules:
     print_step(f"Translating to {target_lang} with AI...")
 
     # Simple in-memory cache to avoid redundant translations of identical chunks.
-    cache: dict = {}
+    cache: dict[str, str] = {}
     translated_parts: List[str] = []
+    failed_chunks: List[int] = []
 
     for i, chunk in enumerate(chunks, 1):
+        cancel.check()
         lead, body = _split_leading_newlines(chunk)
         key = _chunk_cache_key(body, target_lang)
         if key in cache:
@@ -138,11 +141,18 @@ Strict Rules:
         prompt = f"Text to translate:\n{body}"
         result = ai.generate_text(prompt, system=instruction)
         if not result:
-            print_warning(f"Could not translate fragment {i}. Keeping original text.")
-            translated_parts.append(lead + body)
+            print_error(f"Could not translate fragment {i}/{len(chunks)}.")
+            failed_chunks.append(i)
             continue
         cache[key] = result
         translated_parts.append(lead + result)
+
+    if failed_chunks:
+        print_error(
+            f"Translation failed on fragment(s) {', '.join(map(str, failed_chunks))}; "
+            "refusing to write a partially untranslated output."
+        )
+        return False
 
     # Straight concatenation: each part already carries the whitespace that
     # separated it from the one before. Joining on "\n" instead would collapse
@@ -158,19 +168,33 @@ Strict Rules:
         console.print(f"[dim]... (preview truncated · total {len(translation)} characters)[/dim]")
 
     # Save output if a path was provided.
+    saved: List[str] = []
     if out_path:
+        from automation_tools.core import fs
         try:
-            with open(out_path, "w", encoding="utf-8") as f:
+            with fs.atomic_write(out_path, mode="w", encoding="utf-8") as f:
                 f.write(translation)
+            saved.append(out_path)
             console.print(f"\n[dim]Translation saved to: {out_path}[/dim]")
         except OSError as e:
             print_error(f"Error saving file: {e}")
             return False
-    return bool(translation)
+
+    from automation_tools.core.result import ToolResult, record_result
+    ok = bool(translation)
+    record_result(ToolResult(
+        ok=ok,
+        data={"chunks": len(chunks), "target_lang": target_lang, "provider": getattr(ai, "name", provider or "unknown")},
+        files=saved,
+        text=translation,
+    ))
+    return ok
 
 
-def main():
+def main() -> None:
     """CLI entry point for the File Translator."""
+    from automation_tools.core.cli import run_cli
+
     parser = ArgumentParser(description="File Translator with AI")
     parser.add_argument("filepath", help="Path to the file to translate")
     parser.add_argument("--lang", required=True, help="Target language")
@@ -180,12 +204,10 @@ def main():
     parser.add_argument("--model", help="Override the provider's default model")
     args = parser.parse_args()
 
-    try:
-        result = run_translator(args.filepath, args.lang, args.key, args.out,
-                                provider=args.provider, model=args.model)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    run_cli(lambda: run_translator(
+        args.filepath, args.lang, args.key, args.out,
+        provider=args.provider, model=args.model,
+    ))
 
 
 if __name__ == "__main__":

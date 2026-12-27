@@ -34,7 +34,7 @@ from urllib.parse import urlparse
 
 from rich.markup import escape
 
-from automation_tools.core.cli import ArgumentParser, exit_code
+from automation_tools.core.cli import ArgumentParser
 from automation_tools.core.config import get_downloads_folder, get_env_var, load_environment
 from automation_tools.core.logger import (
     console, print_error, print_step, print_success, print_warning,
@@ -627,8 +627,10 @@ def _positive_int(value: str) -> int:
     return number
 
 
-def main():
+def main() -> None:
     """CLI entry point for the Instagram Downloader."""
+    from automation_tools.core.cli import run_cli
+
     parser = ArgumentParser(
         description="Instagram Downloader: photos, videos, reels, carousels, "
                     "profiles, stories and highlights",
@@ -648,15 +650,15 @@ def main():
     parser.add_argument("--out-dir", help="Folder to save into (default: Downloads/Instagram)")
     args = parser.parse_args()
 
-    load_environment()
-    cookies = args.cookies or (None if args.browser else get_env_var(COOKIES_ENV) or None)
-    try:
-        result = run_instagram_downloader(
+    def _run() -> bool:
+        load_environment()
+        cookies = args.cookies or (None if args.browser else get_env_var(COOKIES_ENV) or None)
+        return run_instagram_downloader(
             args.url, media=args.media, limit=args.limit, cookies=cookies,
-            browser=args.browser, output_dir=args.out_dir)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+            browser=args.browser, output_dir=args.out_dir,
+        )
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

@@ -1,21 +1,19 @@
 from contextlib import suppress
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, int_range
+from dataclasses import dataclass, field
 import hashlib
 import os
+import queue
 import re
 import shutil
 import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
-import queue
 import threading
 import time
-from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from rich.table import Table
 
-from automation_tools.core import fs
-from automation_tools.core.report import export_rows
+from automation_tools.core import cancel, fs
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.logger import (
     console,
     print_error,
@@ -23,6 +21,8 @@ from automation_tools.core.logger import (
     print_success,
     print_warning,
 )
+from automation_tools.core.report import export_rows
+from automation_tools.core.result import ToolResult, record_result
 
 # Checks whether the audio inside a .flac is really lossless.
 #
@@ -204,16 +204,34 @@ class FlacReport:
 def read_streaminfo(path: str) -> Optional[StreamInfo]:
     """Parses the STREAMINFO block, or None if this is not a readable FLAC.
 
-    STREAMINFO is always the first metadata block, and its interesting half is
-    a single 64-bit field: sample rate (20 bits), channels - 1 (3), bits per
-    sample - 1 (5), then the total sample count (36). The 16 bytes after it are
-    an MD5 of the decoded audio, left all-zero by encoders that skip it.
+    Skips any prepended ID3v2 tag (commonly added by taggers and accepted by
+    libFLAC/ffmpeg) before checking the ``fLaC`` marker and verifying that
+    metadata block 0 is indeed STREAMINFO (type 0).
     """
     try:
         with open(path, "rb") as handle:
-            if handle.read(4) != _FLAC_MAGIC:
+            lead = handle.read(4)
+            if lead.startswith(b"ID3"):
+                rest = handle.read(6)
+                if len(rest) < 6:
+                    return None
+                header = lead + rest
+                flags = header[5]
+                tag_size = (
+                    ((header[6] & 0x7F) << 21)
+                    | ((header[7] & 0x7F) << 14)
+                    | ((header[8] & 0x7F) << 7)
+                    | (header[9] & 0x7F)
+                )
+                if flags & 0x10:  # ID3v2.4 footer present
+                    tag_size += 10
+                handle.seek(10 + tag_size)
+                lead = handle.read(4)
+            if lead != _FLAC_MAGIC:
                 return None
-            handle.read(4)                      # block header: type and length
+            block_header = handle.read(4)
+            if len(block_header) < 4 or (block_header[0] & 0x7F) != 0:
+                return None
             block = handle.read(_STREAMINFO_BYTES)
     except OSError:
         return None
@@ -379,8 +397,13 @@ def verify_md5(path: str, stream: StreamInfo, ffmpeg: str) -> Tuple[Optional[boo
                 # the partial sample over into the next chunk.
                 buffered = tail + chunk
                 usable = len(buffered) - (len(buffered) % stride)
-                for byte in buffered[:usable:stride]:
-                    low_bits |= byte
+                if stride == 4:
+                    # 32-bit PCM can hide 16-bit padding across the two lowest bytes.
+                    for offset in range(0, usable, 4):
+                        low_bits |= buffered[offset] | (buffered[offset + 1] << 8)
+                else:
+                    for byte in buffered[:usable:stride]:
+                        low_bits |= byte
                 tail = buffered[usable:]
         if reader_error or process.wait(timeout=max(0.0, deadline - time.monotonic())) != 0:
             return None, 0
@@ -397,10 +420,11 @@ def verify_md5(path: str, stream: StreamInfo, ffmpeg: str) -> Tuple[Optional[boo
 
     dead = 0
     if stride > 1:
-        while dead < 8 and not (low_bits >> dead) & 1:
+        max_check = 16 if stride == 4 else 8
+        while dead < max_check and not (low_bits >> dead) & 1:
             dead += 1
         if low_bits == 0:
-            dead = 8
+            dead = max_check
     if not stream.md5:
         return None, dead
     return digest.hexdigest() == stream.md5, dead
@@ -507,7 +531,8 @@ def match_profile(cutoff_hz: int) -> Optional[str]:
 
 def analyse(path: str, ffmpeg: Optional[str] = None, check_md5: bool = True,
             seconds: int = _ANALYSIS_SECONDS,
-            spectrogram_dir: Optional[str] = None) -> FlacReport:
+            spectrogram_dir: Optional[str] = None,
+            root_path: Optional[str] = None) -> FlacReport:
     """Runs every available check on one file and reaches a verdict."""
     stream = read_streaminfo(path)
     if stream is None:
@@ -541,8 +566,15 @@ def analyse(path: str, ffmpeg: Optional[str] = None, check_md5: bool = True,
             report.notes.append("No checksum stored in this file to verify.")
 
     if spectrogram_dir:
-        stem = os.path.splitext(os.path.basename(path))[0]
-        out_png = os.path.join(spectrogram_dir, f"{stem}.png")
+        if root_path and os.path.isdir(root_path):
+            rel = os.path.relpath(path, root_path)
+            rel_stem = os.path.splitext(rel)[0].replace(os.sep, "__")
+            if os.altsep:
+                rel_stem = rel_stem.replace(os.altsep, "__")
+            out_png = os.path.join(spectrogram_dir, f"{rel_stem}.png")
+        else:
+            stem = os.path.splitext(os.path.basename(path))[0]
+            out_png = os.path.join(spectrogram_dir, f"{stem}.png")
         if write_spectrogram(path, out_png, ffmpeg):
             report.notes.append(f"Spectrogram: {out_png}")
         else:
@@ -629,7 +661,7 @@ def scan(path: str, recursive: bool = True, excludes: Optional[List[str]] = None
     patterns = list(DEFAULT_EXCLUDES) + list(excludes or [])
     return [
         analyse(full, ffmpeg=ffmpeg, check_md5=check_md5, seconds=seconds,
-                spectrogram_dir=spectrogram_dir)
+                spectrogram_dir=spectrogram_dir, root_path=path)
         for full in fs.walk_files(path, recursive=recursive, excludes=patterns,
                                   extensions=(".flac",))
     ]
@@ -805,6 +837,15 @@ def run_flac_check(
         export_reports(reports, export_path)
 
     failures = sum(counts[status] for status in FAILING)
+    record_result(ToolResult(
+        ok=failures == 0,
+        data={
+            "counts": dict(counts),
+            "total": len(reports),
+            "failures": failures,
+        },
+        files=[export_path] if export_path else [],
+    ))
     if failures:
         print_error(
             f"{failures} file(s) are not genuine lossless copies. A cutoff is "
@@ -843,7 +884,7 @@ def main() -> None:
                         help="Also list the files that passed.")
     args = parser.parse_args()
 
-    ok = run_flac_check(
+    run_cli(lambda: run_flac_check(
         path=args.path,
         recursive=not args.no_recursive,
         excludes=args.exclude,
@@ -852,8 +893,7 @@ def main() -> None:
         check_md5=not args.no_md5,
         seconds=args.seconds,
         show_all=args.all,
-    )
-    raise SystemExit(0 if ok else 1)
+    ))
 
 
 if __name__ == "__main__":

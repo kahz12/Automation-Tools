@@ -1,15 +1,14 @@
-import os
-import hashlib
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code
-from typing import Dict, List, Optional
 from collections import defaultdict
+import hashlib
+import os
+from typing import Dict, List, Optional
 
-
-from automation_tools.core import fs
-from automation_tools.core import prompt
+from automation_tools.core import cancel, fs, prompt
+from automation_tools.core.cli import ArgumentParser, run_cli
+from automation_tools.core.fs import human_size
 from automation_tools.core.logger import console, print_error, print_step, print_success, print_warning
 from automation_tools.core.report import export_rows
+from automation_tools.core.result import ToolResult, record_result
 
 # Default directory and file patterns to exclude from the scan
 DEFAULT_EXCLUDES = [".git", "node_modules", "__pycache__", "venv", ".venv", ".cache"]
@@ -75,10 +74,17 @@ def find_duplicates(
     return {h: paths for h, paths in hashes.items() if len(paths) > 1}
 
 
+def _safe_mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return float("inf")
+
+
 def _duplicate_rows(duplicates: Dict[str, List[str]]):
     for digest, paths in duplicates.items():
         # Oldest first, so the original is the one that keeps its role.
-        for index, path in enumerate(sorted(paths, key=os.path.getmtime)):
+        for index, path in enumerate(sorted(paths, key=_safe_mtime)):
             try:
                 size = os.path.getsize(path)
             except OSError:
@@ -114,20 +120,22 @@ def run_duplicate_finder(
 
     for h, paths in duplicates.items():
         # Sort by modification time (oldest first)
-        paths.sort(key=lambda x: os.path.getmtime(x))
+        paths.sort(key=_safe_mtime)
 
         console.print(f"[cyan]Hash Group: {h[:8]}...[/cyan]")
         console.print(f"  [green](Original)[/green] {paths[0]}")
 
-        file_size = os.path.getsize(paths[0])
+        try:
+            file_size = os.path.getsize(paths[0])
+        except OSError:
+            file_size = 0
         total_wasted_bytes += file_size * (len(paths) - 1)
 
         for p in paths[1:]:
             console.print(f"  [red](Copy)[/red]    {p}")
         console.print()
 
-    mb_saved = total_wasted_bytes / (1024 * 1024)
-    console.print(f"Recoverable space: [bold green]{mb_saved:.2f} MB[/bold green]\n")
+    console.print(f"Recoverable space: [bold green]{human_size(total_wasted_bytes)}[/bold green]\n")
 
     export_ok = True
     if export_path:
@@ -142,8 +150,8 @@ def run_duplicate_finder(
     )
 
     delete_ok = True
+    deleted = 0
     if confirm:
-        deleted = 0
         for h, paths in duplicates.items():
             # Skip the first one (original), delete the rest
             for p in paths[1:]:
@@ -159,15 +167,26 @@ def run_duplicate_finder(
         print_success(f"Process completed! {deleted} files were deleted.")
     else:
         print_warning("No files were deleted.")
-    return export_ok and delete_ok
+
+    ok = export_ok and delete_ok
+    record_result(ToolResult(
+        ok=ok,
+        data={
+            "groups": len(duplicates),
+            "wasted_bytes": total_wasted_bytes,
+            "deleted": deleted,
+        },
+        files=[export_path] if export_path else [],
+    ))
+    return ok
 
 
-def main():
-    """Main entry point for the duplicate finder CLI.
-    """
+def main() -> None:
+    """Main entry point for the duplicate finder CLI."""
     parser = ArgumentParser(description="Duplicate File Finder")
     parser.add_argument("directory", help="Directory to scan")
     parser.add_argument("--delete", action="store_true", help="Automatically delete duplicates")
+    parser.add_argument("-y", "--yes", action="store_true", help="Approve deletion confirmation without prompting")
     parser.add_argument(
         "--exclude",
         help="Comma-separated glob patterns to exclude (e.g.: '*.tmp,backup_*')",
@@ -176,11 +195,14 @@ def main():
     args = parser.parse_args()
 
     excludes = [p.strip() for p in args.exclude.split(",")] if args.exclude else None
-    try:
-        result = run_duplicate_finder(args.directory, args.delete, excludes=excludes, export_path=args.export)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+
+    def _run() -> bool:
+        with prompt.auto_yes(args.yes):
+            return run_duplicate_finder(
+                args.directory, args.delete, excludes=excludes, export_path=args.export,
+            )
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

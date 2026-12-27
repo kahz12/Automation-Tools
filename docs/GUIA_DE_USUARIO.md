@@ -107,7 +107,7 @@ git clone https://github.com/kahz12/Automation-Tools.git
 cd Automation-Tools
 python3 -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -e .
+pip install -e ".[all]"          # o `pip install -e .` para solo el núcleo CLI
 ```
 
 Los comandos `automation-tools` y `atools` quedan disponibles mientras el
@@ -153,7 +153,7 @@ Vuelve a ejecutar el instalador. Detecta la copia existente, descarga los
 cd Automation-Tools
 git pull
 source venv/bin/activate
-pip install -e .
+pip install -e ".[all]"          # o `pip install -e .` para solo el núcleo CLI
 ```
 
 ### 2.7 Desinstalar

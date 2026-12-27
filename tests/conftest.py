@@ -4,8 +4,6 @@ import os
 import tempfile
 
 import pytest
-from PIL import Image
-from pypdf import PdfWriter
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +34,8 @@ def _isolate_provider_env(monkeypatch):
 @pytest.fixture
 def make_image():
     """Factory that writes a small image file and returns its path."""
+    from PIL import Image
+
     def _make(path, size=(64, 48), color=(120, 30, 30), mode="RGB"):
         if mode == "RGBA":
             color = (color[0], color[1], color[2], 255)
@@ -47,6 +47,8 @@ def make_image():
 @pytest.fixture
 def make_pdf():
     """Factory that writes a blank multi-page PDF and returns its path."""
+    from pypdf import PdfWriter
+
     def _make(path, pages=3, width=200, height=200):
         writer = PdfWriter()
         for _ in range(pages):

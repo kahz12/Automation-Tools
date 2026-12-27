@@ -76,9 +76,12 @@ def main() -> None:
     parser.add_argument("--model", help="Override the provider's default model")
     args = parser.parse_args()
 
-    ok = run_transcriber(args.filepath, args.mode, args.out, args.key,
-                         provider=args.provider, model=args.model)
-    raise SystemExit(0 if ok else 1)
+    from automation_tools.core.cli import run_cli
+
+    run_cli(lambda: run_transcriber(
+        args.filepath, args.mode, args.out, args.key,
+        provider=args.provider, model=args.model,
+    ))
 
 
 if __name__ == "__main__":

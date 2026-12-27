@@ -1,15 +1,12 @@
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser
-import os
 from dataclasses import dataclass
+import os
 from typing import Dict, List, Optional, Tuple
 
 from rich.table import Table
 
-from automation_tools.core import fs
-
-from automation_tools.core.report import export_rows
-from automation_tools.core import prompt
+from automation_tools.core import cancel, fs, prompt
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
+from automation_tools.core.fs import human_size
 from automation_tools.core.logger import (
     console,
     print_error,
@@ -17,6 +14,9 @@ from automation_tools.core.logger import (
     print_success,
     print_warning,
 )
+from automation_tools.core.registry import missing_extra_message
+from automation_tools.core.report import export_rows
+from automation_tools.core.result import ToolResult, record_result
 
 # Finds photos that look the same without being the same file.
 #
@@ -67,16 +67,6 @@ class ImageInfo:
     def pixels(self) -> int:
         """Width times height."""
         return self.width * self.height
-
-
-def human_size(n: int) -> str:
-    """Converts a byte count into a human-readable string (e.g. 1.5 MB)."""
-    size = float(n)
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} GB"
 
 
 # ── Hashing ──────────────────────────────────────────────────────────────────
@@ -323,7 +313,7 @@ def run_similar_images(
     unless a copy that was meant to be deleted could not be.
     """
     if not HAS_PILLOW:
-        print_error("Pillow is not installed. Install it with 'pip install Pillow'.")
+        print_error(missing_extra_message("images", "Pillow"))
         return False
     if not os.path.isdir(directory):
         print_error(f"The directory '{directory}' does not exist.")
@@ -364,6 +354,11 @@ def run_similar_images(
 
     if not apply:
         print_warning("Simulation mode (dry-run). Nothing was deleted.")
+        record_result(ToolResult(
+            ok=True,
+            data={"groups": len(groups), "reclaimable_bytes": reclaimable, "dry_run": True, "deleted": 0},
+            files=[export_path] if export_path else [],
+        ))
         return True
 
     doomed = [image for group in groups for image in group[1:]]
@@ -374,6 +369,11 @@ def run_similar_images(
     )
     if not confirm:
         print_warning("Cancelled. Nothing was deleted.")
+        record_result(ToolResult(
+            ok=True,
+            data={"groups": len(groups), "reclaimable_bytes": reclaimable, "deleted": 0, "cancelled": True},
+            warnings=["Confirmation declined; nothing was deleted. Pass --yes to approve non-interactively."],
+        ))
         return True
 
     deleted = 0
@@ -389,7 +389,13 @@ def run_similar_images(
             print_error(f"Could not delete {image.path}: {e}")
 
     print_success(f"Deleted {deleted}/{len(doomed)} file(s). Space freed: {human_size(freed)}")
-    return deleted == len(doomed)
+    ok = deleted == len(doomed)
+    record_result(ToolResult(
+        ok=ok,
+        data={"groups": len(groups), "deleted": deleted, "freed_bytes": freed},
+        files=[export_path] if export_path else [],
+    ))
+    return ok
 
 
 def main() -> None:
@@ -399,7 +405,7 @@ def main() -> None:
     )
     parser.add_argument("directory", help="Folder to scan.")
     parser.add_argument(
-        "-t", "--threshold", type=int, default=DEFAULT_THRESHOLD,
+        "-t", "--threshold", type=int_range(0, MAX_THRESHOLD), default=DEFAULT_THRESHOLD,
         help=f"Bits of difference still counted as the same picture "
              f"(0 = strict, default: {DEFAULT_THRESHOLD}).",
     )
@@ -413,17 +419,24 @@ def main() -> None:
         "--apply", action="store_true",
         help="Delete the extra copies after confirming (defaults to dry-run).",
     )
+    parser.add_argument(
+        "-y", "--yes", action="store_true",
+        help="Approve deletion confirmations without prompting.",
+    )
     args = parser.parse_args()
 
-    ok = run_similar_images(
-        directory=args.directory,
-        threshold=args.threshold,
-        recursive=not args.no_recursive,
-        excludes=args.exclude,
-        export_path=args.export,
-        apply=args.apply,
-    )
-    raise SystemExit(0 if ok else 1)
+    def _run() -> bool:
+        with prompt.auto_yes(args.yes):
+            return run_similar_images(
+                directory=args.directory,
+                threshold=args.threshold,
+                recursive=not args.no_recursive,
+                excludes=args.exclude,
+                export_path=args.export,
+                apply=args.apply,
+            )
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

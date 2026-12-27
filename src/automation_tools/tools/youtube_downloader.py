@@ -1,6 +1,6 @@
 import os
 from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser, exit_code
+from automation_tools.core.cli import ArgumentParser
 import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
 import sys
 from typing import Dict, List, Optional, Tuple
@@ -177,13 +177,16 @@ def run_youtube_downloader(
                           "it will automatically resume where it left off.[/dim]")
         return False
     except FileNotFoundError:
+        from automation_tools.core.registry import missing_extra_message
         console.print(f"[cyan]{'-' * 50}[/cyan]")
-        print_error("'yt-dlp' not found. Please ensure it is installed (pip install yt-dlp).")
+        print_error(missing_extra_message("media", "yt-dlp"))
         return False
 
 
-def main():
+def main() -> None:
     """CLI entry point for the YouTube Downloader."""
+    from automation_tools.core.cli import run_cli
+
     parser = ArgumentParser(description="YouTube Downloader (Video/Audio)")
     parser.add_argument("url", help="URL of the video or playlist")
     parser.add_argument("--mode", choices=['video', 'audio'], default='video', help="Download format")
@@ -191,11 +194,9 @@ def main():
     parser.add_argument("--no-resume", action="store_true", help="Disable resume/archive skip")
     args = parser.parse_args()
 
-    try:
-        result = run_youtube_downloader(args.url, args.mode, playlist=args.playlist, resume=not args.no_resume)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+    run_cli(lambda: run_youtube_downloader(
+        args.url, args.mode, playlist=args.playlist, resume=not args.no_resume,
+    ))
 
 
 if __name__ == "__main__":

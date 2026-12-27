@@ -10,10 +10,12 @@ from typing import List, Optional
 from rich.markup import escape
 
 from automation_tools import tools as tools_package
-from automation_tools.core import prompt
+from automation_tools.core import cancel, prompt
 from automation_tools.core.cli import exit_code
 from automation_tools.core.config import load_environment
 from automation_tools.core.logger import console, print_error, setup_logger
+from automation_tools.core.registry import TOOLS_BY_SLUG, missing_extra_message
+from automation_tools.core.result import capture_result
 
 # One command that reaches every tool: `atools vault ./docs encrypt`.
 #
@@ -25,13 +27,34 @@ from automation_tools.core.logger import console, print_error, setup_logger
 
 USAGE = "atools <tool> [options]    ·    atools --list    ·    atools <tool> --help"
 
+# Option flags whose next token is a literal value (so `--old-text --json` keeps
+# `"--json"` as the option value instead of switching the dispatcher to JSON mode).
+_VALUE_TAKING_OPTIONS = frozenset({
+    "-o", "--out", "--output", "--salida",
+    "-d", "--dest", "--destination", "--destino",
+    "--export", "--exportar",
+    "--key", "--api-key", "--clave",
+    "--provider", "--proveedor",
+    "--model", "--modelo",
+    "--pattern", "--patron", "--patrón",
+    "--old-text", "--texto-antiguo",
+    "--new-text", "--texto-nuevo",
+    "--keywords", "--palabras-clave",
+    "--regex", "--expresion-regular",
+    "--password", "--contrasena", "--contraseña",
+    "--password-file", "--archivo-contrasena", "--archivo-contraseña",
+    "--separator", "--separador",
+    "--text", "--texto",
+})
+
 
 def available_tools() -> List[str]:
     """Every tool module that ships in the package, discovered, not hardcoded."""
-    return sorted(
+    discovered = {
         module.name for module in pkgutil.iter_modules(tools_package.__path__)
         if not module.name.startswith("_")
-    )
+    }
+    return sorted(discovered | set(TOOLS_BY_SLUG))
 
 
 def _print_catalogue() -> None:
@@ -46,11 +69,32 @@ def _print_catalogue() -> None:
 
 
 def _json_requested(args: List[str]) -> tuple[bool, List[str]]:
-    """Extract the machine-output switch without exposing it to tool parsers."""
-    json_mode = any(flag in args for flag in ("--json", "--json-output"))
-    if not json_mode:
-        return False, args
-    return True, [arg for arg in args if arg not in ("--json", "--json-output")]
+    """Extract the machine-output switch without clobbering values or ``--``."""
+    json_mode = False
+    cleaned: List[str] = []
+    after_double_dash = False
+    skip_next = False
+
+    for arg in args:
+        if after_double_dash:
+            cleaned.append(arg)
+            continue
+        if skip_next:
+            cleaned.append(arg)
+            skip_next = False
+            continue
+        if arg == "--":
+            after_double_dash = True
+            cleaned.append(arg)
+            continue
+        if arg in ("--json", "--json-output"):
+            json_mode = True
+            continue
+        if arg in _VALUE_TAKING_OPTIONS:
+            skip_next = True
+        cleaned.append(arg)
+
+    return json_mode, cleaned
 
 
 def _print_json(payload: dict[str, object], code: int) -> None:
@@ -60,12 +104,17 @@ def _print_json(payload: dict[str, object], code: int) -> None:
 
 
 def _decline(_message: str, _default: bool) -> bool:
-    """Answers every question in JSON mode.
-
-    Stdout is being captured there, so a prompt would sit waiting for a reply
-    to a question nobody can see.
-    """
+    """Answers every interactive confirmation in JSON mode without blocking."""
     return False
+
+
+def _deny_secret(_message: str) -> Optional[str]:
+    """Refuses interactive secret prompts in JSON mode instead of hanging on /dev/tty."""
+    print_error(
+        "Cannot prompt for a secret in --json mode; pass --password-file, "
+        "an explicit option, or set the corresponding environment variable."
+    )
+    return None
 
 
 def _run_json(name: str, entry: object, rest: List[str]) -> None:
@@ -76,8 +125,16 @@ def _run_json(name: str, entry: object, rest: List[str]) -> None:
     sys.argv = [f"atools {name}"] + rest
     code = 0
     error: Optional[str] = None
+    captured_results = []
     try:
-        with redirect_stdout(output), redirect_stderr(errors), prompt.confirm_backend(_decline):
+        with (
+            redirect_stdout(output),
+            redirect_stderr(errors),
+            prompt.confirm_backend(_decline),
+            prompt.secret_backend(_deny_secret),
+            cancel.capture_subprocess_output(output.write),
+            capture_result() as captured_results,
+        ):
             if not callable(entry):
                 raise TypeError(f"'{name}' does not point to a runnable tool")
             result = entry()
@@ -102,6 +159,12 @@ def _run_json(name: str, entry: object, rest: List[str]) -> None:
         "exit_code": code,
         "output": text,
     }
+    if captured_results:
+        structured = captured_results[-1].to_payload()
+        for key, value in structured.items():
+            if key == "error" and (stderr or error):
+                continue
+            payload[key] = value
     if stderr:
         payload["error"] = stderr
     elif error:
@@ -138,10 +201,28 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     setup_logger()
     load_environment()
-    module = importlib.import_module(f"automation_tools.tools.{name}")
+    try:
+        module = importlib.import_module(f"automation_tools.tools.{name}")
+    except ModuleNotFoundError as exc:
+        spec = TOOLS_BY_SLUG.get(name)
+        msg = (
+            missing_extra_message(spec.extra, exc.name)
+            if spec and spec.extra
+            else f"Missing dependency '{exc.name}' required by '{name}'."
+        )
+        if json_mode:
+            _print_json({"tool": name, "ok": False, "exit_code": 1,
+                         "output": "", "error": msg}, 1)
+        print_error(msg)
+        raise SystemExit(1) from None
+
     entry = getattr(module, "main", None)
     if entry is None:
-        print_error(f"'{name}' has no command line of its own; use the menu instead.")
+        msg = f"'{name}' has no command line of its own; use the menu instead."
+        if json_mode:
+            _print_json({"tool": name, "ok": False, "exit_code": 2,
+                         "output": "", "error": msg}, 2)
+        print_error(msg)
         raise SystemExit(2)
 
     # Output headed for another program should not be hard-wrapped at rich's

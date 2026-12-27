@@ -1,19 +1,24 @@
 from contextlib import suppress
-from automation_tools.core.cli import ArgumentParser, exit_code, int_range
 import hashlib
+import math
+import re
+import secrets
 import shutil
 import string
 import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
-import secrets
-import math
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from rich.table import Table
 from rich.panel import Panel
+from rich.table import Table
 from rich.text import Text
 
+from automation_tools.core import cancel, prompt
+from automation_tools.core.cli import ArgumentParser, int_range, run_cli
 from automation_tools.core.logger import console, print_error, print_success, print_warning
+from automation_tools.core.result import ToolResult, record_result
+from automation_tools.tools._wordlists import ENGLISH_WORDS, SPANISH_WORDS, WORD_LISTS
+
+WORD_LIST = list(SPANISH_WORDS)
 
 
 def check_pwned(password: str, timeout: float = 5.0) -> Optional[int]:
@@ -32,10 +37,12 @@ def check_pwned(password: str, timeout: float = 5.0) -> Optional[int]:
     sha1 = hashlib.sha1(password.encode("utf-8"), usedforsecurity=False).hexdigest().upper()
     prefix, suffix = sha1[:5], sha1[5:]
     try:
-        resp = requests.get(
-            f"https://api.pwnedpasswords.com/range/{prefix}",
-            timeout=timeout,
-            headers={"Add-Padding": "true"},
+        resp = cancel.interruptible(
+            lambda: requests.get(
+                f"https://api.pwnedpasswords.com/range/{prefix}",
+                timeout=timeout,
+                headers={"Add-Padding": "true"},
+            )
         )
         if resp.status_code != 200:
             return None
@@ -70,63 +77,6 @@ def copy_to_clipboard(text: str) -> bool:
             if p.returncode == 0:
                 return True
     return False
-
-# ─── Word list for memorable passphrases ───
-# Short, common Spanish words, written without accents so a passphrase types
-# the same on any keyboard layout. Each word adds log2(len(WORD_LIST)) bits of
-# entropy, so the list must only grow: removing words weakens every passphrase.
-WORD_LIST = [
-    "aceite", "acero", "agua", "aguila", "aire", "alfa", "alma", "alto",
-    "ambar", "amor", "angel", "anillo", "arbol", "arco", "arena", "arma",
-    "astro", "atlas", "aurora", "avion", "azul", "bahia", "baile", "banco",
-    "banda", "barco", "barro", "base", "beso", "beta", "bicho", "blanco",
-    "bloque", "boca", "bolsa", "bomba", "bosque", "bravo", "brazo", "brisa",
-    "bronce", "bruja", "buho", "cable", "cabra", "cacao", "cadena", "cafe",
-    "calma", "cama", "campo", "canal", "canto", "capa", "carbon", "cargo",
-    "carne", "carta", "casa", "casco", "causa", "caza", "cedro", "celda",
-    "celta", "censo", "cerdo", "cerro", "chapa", "charco", "chico", "chispa",
-    "cielo", "cifra", "cinco", "circo", "cisne", "clase", "clave", "clima",
-    "cobre", "cofre", "cola", "color", "cometa", "conde", "conejo", "copa",
-    "coral", "coro", "corona", "corte", "costa", "crema", "cruz", "cubo",
-    "cuento", "cuero", "cueva", "cumbre", "cuna", "curso", "curva", "dardo",
-    "delfin", "delta", "diana", "disco", "donde", "doble", "dragon", "duende",
-    "duque", "eco", "elite", "enigma", "enlace", "enano", "era", "escudo",
-    "esfera", "espada", "estrella", "extra", "faro", "fauna", "feria",
-    "fibra", "fiera", "fiesta", "filo", "filtro", "final", "firme", "flama",
-    "flash", "flecha", "flora", "fondo", "forma", "forja", "frase", "frente",
-    "fruta", "fuego", "fuente", "fuerza", "gallo", "garra", "gato", "genio",
-    "globo", "golpe", "gorila", "gota", "gracia", "grano", "gris", "gruta",
-    "guante", "guia", "hacha", "halcon", "halo", "hierba", "hierro", "hilo",
-    "hogar", "hoja", "hongo", "honor", "huella", "hueso", "icono", "idea",
-    "imagen", "indio", "isla", "jabon", "jaguar", "jardin", "jarra", "jaula",
-    "joven", "juego", "jugo", "jungla", "junco", "lago", "lanza", "largo",
-    "laser", "lava", "leche", "lente", "leon", "letra", "libre", "liebre",
-    "limon", "linea", "lince", "lira", "llama", "llave", "lobo", "loma",
-    "loto", "lucero", "lumbre", "luna", "macro", "madre", "magia", "mango",
-    "manto", "mapa", "marca", "marea", "marte", "masa", "media", "mente",
-    "mesa", "metal", "metro", "miel", "mina", "mirlo", "mito", "molde",
-    "monte", "mora", "motor", "muela", "muro", "musgo", "nardo", "nave",
-    "nexo", "nido", "ninja", "noble", "noche", "norte", "nota", "nube",
-    "nudo", "oasis", "obra", "ocaso", "omega", "once", "opera", "orden",
-    "oro", "oruga", "oso", "padre", "palma", "panda", "panel", "pardo",
-    "parte", "pasta", "patio", "pavo", "paz", "perla", "perro", "peso",
-    "pico", "piedra", "pieza", "pino", "pinta", "pirata", "pista", "placa",
-    "plano", "plata", "playa", "plaza", "pluma", "poeta", "polvo", "porta",
-    "poste", "pozo", "prado", "presa", "primo", "proa", "prueba", "pulso",
-    "puma", "punta", "punto", "queso", "radio", "raiz", "rama", "rango",
-    "rayo", "red", "reina", "reloj", "remo", "resto", "retro", "ritmo",
-    "rival", "roble", "roca", "rocio", "rojo", "rombo", "rosa", "rostro",
-    "rubi", "rueda", "runa", "ruta", "sabio", "sal", "salto", "salva",
-    "samba", "sauce", "selva", "serie", "sierra", "sigma", "sirena", "sitio",
-    "solar", "sombra", "soplo", "suelo", "surco", "tabla", "talon", "tango",
-    "tarde", "tea", "techo", "tela", "templo", "tigre", "timbre", "tinta",
-    "titan", "tonel", "toque", "torre", "tramo", "tren", "tribu", "trigo",
-    "trozo", "trueno", "tumba", "turbo", "turno", "ultra", "umbral", "unica",
-    "vaca", "vacio", "valle", "vapor", "vela", "venda", "verde", "verso",
-    "viaje", "vida", "vidrio", "viento", "vincha", "vino", "viola", "virus",
-    "vital", "vuelo", "yate", "yerba", "zafiro", "zarpa", "zona", "zorro",
-]
-
 
 # ─── Password Generator ───
 
@@ -195,15 +145,40 @@ def generate_password(
 
 # ─── Memorable Passphrase Generator ───
 
+def _wordlist_for(lang: str = "es") -> Tuple[str, ...]:
+    key = (lang or "es").strip().lower()
+    if key in ("en", "eng", "english"):
+        return ENGLISH_WORDS
+    return WORD_LISTS.get(key, SPANISH_WORDS)
+
+
+def passphrase_entropy(
+    num_words: int,
+    wordlist_size: int,
+    *,
+    add_number: bool = True,
+    add_special: bool = False,
+) -> float:
+    """True cryptographic entropy (in bits) of a randomly sampled passphrase."""
+    bits = num_words * math.log2(max(wordlist_size, 2))
+    if add_number:
+        bits += math.log2(900)  # secrets.randbelow(900) + 100
+    if add_special:
+        bits += math.log2(8)    # 8 symbols in "!@#$%&*?"
+    return bits
+
+
 def generate_passphrase(
     num_words: int = 4,
     separator: str = "-",
     capitalize: bool = True,
     add_number: bool = True,
     add_special: bool = False,
+    lang: str = "es",
 ) -> str:
-    """Builds a memorable passphrase from random words."""
-    words = [secrets.choice(WORD_LIST) for _ in range(num_words)]
+    """Builds a memorable passphrase from random words in the chosen dictionary."""
+    words_pool = _wordlist_for(lang)
+    words = [secrets.choice(words_pool) for _ in range(num_words)]
 
     if capitalize:
         words = [w.capitalize() for w in words]
@@ -401,8 +376,29 @@ def display_strength(result: Dict[str, Any]) -> None:
     console.print()
 
 
-def display_passwords(passwords: List[str], title: str = "Generated Passwords") -> None:
+def _entropy_level(entropy: float) -> Tuple[str, str]:
+    """Strength label and Rich colour derived honestly from true bit entropy."""
+    if entropy >= 75:
+        return "Very Strong", "bold green"
+    if entropy >= 55:
+        return "Strong", "green"
+    if entropy >= 40:
+        return "Moderate", "yellow"
+    if entropy >= 28:
+        return "Weak", "red"
+    return "Very Weak", "bold red"
+
+
+def display_passwords(
+    passwords: List[str],
+    title: str = "Generated Passwords",
+    *,
+    fixed_entropy: Optional[float] = None,
+) -> None:
     """Displays a list of generated passwords along with their strength evaluation.
+
+    Pass ``fixed_entropy`` for passphrases so the table shows real dictionary
+    entropy rather than overstating it with a character-pool formula.
     """
     table = Table(title=title, title_style="bold magenta", border_style="cyan")
     table.add_column("#", style="dim", width=3)
@@ -411,11 +407,17 @@ def display_passwords(passwords: List[str], title: str = "Generated Passwords") 
     table.add_column("Entropy", justify="right", style="dim")
 
     for i, pwd in enumerate(passwords, 1):
-        result = evaluate_strength(pwd)
-        label = f"[{result['color']}]{result['level']}[/{result['color']}]"
+        if fixed_entropy is not None:
+            level, color = _entropy_level(fixed_entropy)
+            entropy_val = fixed_entropy
+        else:
+            result = evaluate_strength(pwd)
+            level, color = result["level"], result["color"]
+            entropy_val = result["entropy"]
+        label = f"[{color}]{level}[/{color}]"
         # A Text so markup never touches it: symbols include "[" and "]", and
         # "ab[d]cd" would otherwise print as "abcd", a password that is not yours.
-        table.add_row(str(i), Text(pwd), label, f"{result['entropy']:.0f} bits")
+        table.add_row(str(i), Text(pwd), label, f"{entropy_val:.0f} bits")
 
     console.print()
     console.print(table)
@@ -451,6 +453,7 @@ def run_generate_password(
     if passwords:
         display_passwords(passwords, title=f"Passwords ({length} chars)")
         print_success(f"{len(passwords)} passwords generated.")
+        record_result(ToolResult(ok=True, data={"action": "generate", "passwords": passwords}))
         return True
     return False
 
@@ -462,25 +465,47 @@ def run_generate_passphrase(
     add_number: bool = True,
     add_special: bool = False,
     count: int = 5,
+    lang: str = "es",
 ) -> bool:
-    """Generates and displays multiple memorable passphrases.
-    """
-    phrases = []
-    for _ in range(count):
-        phrase = generate_passphrase(
+    """Generates and displays multiple memorable passphrases with accurate entropy."""
+    words_pool = _wordlist_for(lang)
+    phrases = [
+        generate_passphrase(
             num_words=num_words,
             separator=separator,
             capitalize=capitalize,
             add_number=add_number,
             add_special=add_special,
+            lang=lang,
         )
-        phrases.append(phrase)
+        for _ in range(count)
+    ]
 
     if phrases:
-        display_passwords(phrases, title=f"Passphrases ({num_words} words)")
-        bits = num_words * math.log2(len(WORD_LIST))
-        console.print(f"  [dim]Words in dictionary: {len(WORD_LIST)} | Base entropy: ~{bits:.0f} bits[/dim]\n")
+        total_bits = passphrase_entropy(
+            num_words, len(words_pool), add_number=add_number, add_special=add_special,
+        )
+        base_bits = num_words * math.log2(len(words_pool))
+        display_passwords(
+            phrases,
+            title=f"Passphrases ({num_words} words, {lang})",
+            fixed_entropy=total_bits,
+        )
+        console.print(
+            f"  [dim]Words in dictionary: {len(words_pool)} | "
+            f"Word entropy: ~{base_bits:.0f} bits | Total: ~{total_bits:.0f} bits[/dim]\n"
+        )
         print_success(f"{len(phrases)} passphrases generated.")
+        record_result(ToolResult(
+            ok=True,
+            data={
+                "action": "passphrase",
+                "lang": lang,
+                "dictionary_size": len(words_pool),
+                "entropy_bits": round(total_bits, 1),
+                "passphrases": phrases,
+            },
+        ))
         return True
     return False
 
@@ -546,6 +571,8 @@ def main() -> None:
     phrase.add_argument("-w", "--words", type=int_range(1), default=4)
     phrase.add_argument("-n", "--count", type=int_range(1), default=5)
     phrase.add_argument("-s", "--separator", default="-")
+    phrase.add_argument("--lang", choices=["es", "en"], default="es",
+                        help="Wordlist language: es or en (default: es).")
     phrase.add_argument("--no-capitalize", action="store_true")
     phrase.add_argument("--no-number", action="store_true")
     phrase.add_argument("--special", action="store_true", help="Append a symbol.")
@@ -560,9 +587,9 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    try:
+    def _run() -> bool:
         if args.action == "generate":
-            result = run_generate_password(
+            return run_generate_password(
                 length=args.length,
                 use_uppercase=not args.no_upper,
                 use_digits=not args.no_digits,
@@ -570,26 +597,27 @@ def main() -> None:
                 exclude_ambiguous=args.no_ambiguous,
                 count=args.count,
             )
-        elif args.action == "passphrase":
-            result = run_generate_passphrase(
+        if args.action == "passphrase":
+            return run_generate_passphrase(
                 num_words=args.words,
                 separator=args.separator,
                 capitalize=not args.no_capitalize,
                 add_number=not args.no_number,
                 add_special=args.special,
                 count=args.count,
+                lang=args.lang,
             )
-        elif args.action == "check":
-            import getpass
-            pw = args.password if args.password is not None else getpass.getpass("Password to check: ")
-            result = run_evaluate_strength(pw, check_breach=not args.offline)
-        else:
-            import getpass
-            pw = args.password if args.password is not None else getpass.getpass("Password to copy: ")
-            result = run_copy_password(pw)
-    except KeyboardInterrupt:
-        raise SystemExit(130)
-    raise SystemExit(exit_code(result))
+        if args.action == "check":
+            pw = args.password if args.password is not None else prompt.get_secret("Password to check: ")
+            if not pw:
+                return False
+            return run_evaluate_strength(pw, check_breach=not args.offline)
+        pw = args.password if args.password is not None else prompt.get_secret("Password to copy: ")
+        if not pw:
+            return False
+        return run_copy_password(pw)
+
+    run_cli(_run)
 
 
 if __name__ == "__main__":

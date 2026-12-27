@@ -381,7 +381,9 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    ok = run_integrity(
+    from automation_tools.core.cli import run_cli
+
+    run_cli(lambda: run_integrity(
         action=args.action,
         directory=args.directory,
         manifest=getattr(args, "manifest", None),
@@ -390,8 +392,7 @@ def main() -> None:
         exclude=getattr(args, "exclude", None),
         include_hidden=getattr(args, "hidden", False),
         check_extra=getattr(args, "extra", False),
-    )
-    raise SystemExit(0 if ok else 1)
+    ))
 
 
 if __name__ == "__main__":

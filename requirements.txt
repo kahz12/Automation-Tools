@@ -2,7 +2,8 @@
 # familiar `pip install -r requirements.txt` keeps working. Run it from the
 # project root.
 #
-# Runtime only:  pip install -e .
-# With tests:    pip install -e ".[dev]"
+# Core CLI only: pip install -e .
+# Full toolkit:  pip install -e ".[all]"
+# With tests:    pip install -e ".[all,dev]"
 
--e .[dev]
+-e .[all,dev]

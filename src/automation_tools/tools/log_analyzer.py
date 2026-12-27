@@ -166,14 +166,15 @@ def main() -> None:
     
     args = parser.parse_args()
     
-    ok = run_log_analyzer(
+    from automation_tools.core.cli import run_cli
+
+    run_cli(lambda: run_log_analyzer(
         path=args.path,
         keywords=args.keywords,
         use_regex=args.regex,
         ignore_case=not args.case_sensitive,
-        out_path=args.out
-    )
-    raise SystemExit(0 if ok else 1)
+        out_path=args.out,
+    ))
 
 if __name__ == "__main__":
     main()

@@ -16,119 +16,11 @@ from automation_tools.ai.base import UnknownProviderError
 from automation_tools.ai.registry import PROVIDERS, resolve_name
 from automation_tools.core.config import get_env_var
 from automation_tools.core.logger import ASCII_TITLE, PALETTE, _gradient_text
+from automation_tools.core.registry import get_tool, tool_info_map
 
 
 # ── Per-tool presentation: raw label → (icon, name, short description) ──────
-TOOL_INFO: dict[str, tuple[str, str, str]] = {
-    "✂️   Massive Renamer": (
-        "✂️", "Massive Renamer",
-        "Rename batches of files using patterns,\ndates, or text replacement.",
-    ),
-    "📦  Organize Downloads": (
-        "📦", "Organize Downloads",
-        "Move files in Downloads into subfolders\nby type. Supports undo and history.",
-    ),
-    "🧬  Duplicate Detector": (
-        "🧬", "Duplicate Detector",
-        "Find identical files by content (MD5).\nOptional CSV export and auto-delete.",
-    ),
-    "👯  Similar Photos": (
-        "👯", "Similar Photos",
-        "Group photos that look alike even if the\nfiles differ. Resized, re-sent, re-saved.",
-    ),
-    "🧹  Space Cleaner": (
-        "🧹", "Space Cleaner",
-        "Detect cache, large, and old files.\nDry-run by default — safe to explore.",
-    ),
-    "💾  Archiver": (
-        "💾", "Archiver",
-        "Bundle files into a zip/tar backup, list\nit, or extract it. Dry-run by default.",
-    ),
-    "🔍  Log Analyzer": (
-        "🔍", "Log Analyzer",
-        "Scan .log files for keywords or regex\npatterns. Exports a full report.",
-    ),
-    "🖼️   Image Converter": (
-        "🖼️", "Image Converter",
-        "Convert images between formats\n(png, jpg, webp…) or render PDF to images.",
-    ),
-    "🪄  Image Processor": (
-        "🪄", "Image Processor",
-        "Batch resize, compress or watermark\nimages. Originals are never touched.",
-    ),
-    "📄  Convert to PDF": (
-        "📄", "Convert to PDF",
-        "Documents, images or a mixed batch into\nPDF. No external binaries needed.",
-    ),
-    "📑  PDF Toolkit": (
-        "📑", "PDF Toolkit",
-        "Merge, split, extract, rotate, encrypt\nor decrypt PDF files. No extra deps.",
-    ),
-    "📝  Document Summarizer": (
-        "📝", "Document Summarizer",
-        "Generate an executive summary of PDF\nor TXT files using the AI provider you pick.",
-    ),
-    "🌐  File Translator": (
-        "🌐", "File Translator",
-        "Translate text, subtitles, or code files\nto any language via your AI provider.",
-    ),
-    "📘  README Generator": (
-        "📘", "README Generator",
-        "Analyze a project directory and auto-generate\na professional README with AI.",
-    ),
-    "🔡  Image OCR": (
-        "🔡", "Image OCR",
-        "Extract text from images or scans with AI\nvision. Plain text or Markdown.",
-    ),
-    "🎤  A/V Transcriber": (
-        "🎤", "A/V Transcriber",
-        "Transcribe audio or video into SRT\nsubtitles or plain text with AI.",
-    ),
-    "💰  Price Monitor": (
-        "💰", "Price Monitor",
-        "Track product prices on MercadoLibre\nand Amazon. Supports Telegram alerts.",
-    ),
-    "📺  YouTube Downloader": (
-        "📺", "YouTube Downloader",
-        "Download videos (MP4) or audio (MP3)\nfrom YouTube. Playlist support.",
-    ),
-    "📸  Instagram Downloader": (
-        "📸", "Instagram Downloader",
-        "Download photos, videos and reels from\nposts, profiles, stories and highlights.",
-    ),
-    "📰  Web Clipper": (
-        "📰", "Web Clipper",
-        "Save a web page's main article as clean\nMarkdown or text. Feeds the AI tools.",
-    ),
-    "🔎  Metadata Extractor": (
-        "🔎", "Metadata Extractor",
-        "Reveal EXIF data from images and PDFs.\nOptional EXIF-strip to remove GPS data.",
-    ),
-    "🔐  Password Manager": (
-        "🔐", "Password Manager",
-        "Generate secure passwords or passphrases.\nStrength check via HaveIBeenPwned.",
-    ),
-    "🔒  Encryption Vault": (
-        "🔒", "Encryption Vault",
-        "Encrypt or decrypt files and folders\nwith a password (scrypt + AES-256-GCM).",
-    ),
-    "🧾  Integrity Checker": (
-        "🧾", "Integrity Checker",
-        "Create a checksum manifest of a folder\nand verify it later. Detects corruption.",
-    ),
-    "🔬  File Type Check": (
-        "🔬", "File Type Check",
-        "Verify a file really is what its extension\nclaims, by reading its magic number.",
-    ),
-    "🎼  FLAC Authenticity": (
-        "🎼", "FLAC Authenticity",
-        "Tell real lossless from an MP3 in a\nFLAC costume. Spectrum and checksum.",
-    ),
-    "⚙️  Dotenv Manager": (
-        "⚙️", "Dotenv Manager",
-        "Generate .env.example, scan for exposed\n.env files, validate against a template.",
-    ),
-}
+TOOL_INFO: dict[str, tuple[str, str, str]] = tool_info_map()
 
 
 def _key_status() -> str:
@@ -456,15 +348,19 @@ Footer {
             self.query_one("#search", Input).focus()
 
     def show_detail(self, card: ToolCard) -> None:
-        """Shows the focused tool's name and description in the detail line."""
+        """Shows the focused tool's name, description and extra hint in the detail line."""
         try:
             detail = self.query_one("#detail", Static)
         except QueryError:  # not mounted yet
             return
         desc = f"  —  [#64748b]{card.tool_desc}[/]" if card.tool_desc else ""
-        detail.update(
-            f"[#94a3b8]{card.tool_name}[/]{desc}   [dim #475569]· Enter to launch[/]"
+        spec = get_tool(card.raw_label)
+        hint = spec.install_hint() if spec else None
+        extra_note = (
+            f"   [#f59e0b]· needs: {hint}[/]"
+            if hint else "   [dim #475569]· Enter to launch[/]"
         )
+        detail.update(f"[#94a3b8]{card.tool_name}[/]{desc}{extra_note}")
 
     # ── search ────────────────────────────────────────────────────────────
     @on(Input.Changed, "#search")
@@ -474,10 +370,15 @@ Footer {
         for block in self.query(".cat-block"):
             block_match = False
             for card in block.query(ToolCard):
+                spec = get_tool(card.raw_label)
+                extra_terms = (
+                    (spec.slug, *spec.keywords) if spec else ()
+                )
                 match = (
                     True if not query
                     else query in card.tool_name.lower()
                     or query in card.tool_desc.lower()
+                    or any(query in term.lower() for term in extra_terms)
                 )
                 card.display = match
                 block_match = block_match or match

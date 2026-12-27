@@ -1,12 +1,13 @@
 """Shared chrome for every tool screen: the layout, the execution view
 and the confirm modal.
 
-The 25 tool screens live beside this file, grouped the way the menu
+The 27 tool screens live beside this file, grouped the way the menu
 groups them.
 """
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 import inspect
 import os
 import threading
@@ -297,22 +298,39 @@ class _ConsoleSink:
         self._rich_log = rich_log
         self._on_line = on_line
         self._pending = ""
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def close(self) -> None:
+        """Stops accepting late output from abandoned worker threads."""
+        with self._lock:
+            self._closed = True
+            self._pending = ""
 
     def write(self, data: str) -> int:
         """Buffers the text and sends every complete line to the log."""
         if not data:
             return 0
-        self._pending += data
-        while "\n" in self._pending:
-            line, self._pending = self._pending.split("\n", 1)
+        lines: list[str] = []
+        with self._lock:
+            if self._closed:
+                return len(data)
+            self._pending += data
+            while "\n" in self._pending:
+                line, self._pending = self._pending.split("\n", 1)
+                lines.append(line)
+        for line in lines:
             self._emit(line)
         return len(data)
 
     def flush(self) -> None:
         """Sends whatever is left in the buffer as a last line."""
-        if self._pending:
-            self._emit(self._pending)
+        with self._lock:
+            if self._closed or not self._pending:
+                return
+            line = self._pending
             self._pending = ""
+        self._emit(line)
 
     def isatty(self) -> bool:
         """Reports a terminal so Rich keeps colours and styles."""
@@ -381,14 +399,20 @@ class ConfirmModal(ModalScreen[bool]):
 
 
 # ── In-flow confirm helper (worker-thread side) ────────────────────────────
-_CURRENT_EXECUTOR: Optional["ExecutionScreen"] = None
+_CURRENT_EXECUTOR: ContextVar[Optional["ExecutionScreen"]] = ContextVar(
+    "atools_tui_executor", default=None
+)
 
 
 def tui_confirm(message: str, default: bool = False) -> bool:
-    """Show a Textual confirm modal from a worker thread, block until answer."""
-    executor = _CURRENT_EXECUTOR
+    """Show a Textual confirm modal from a worker thread, block until answer.
+
+    Never falls back to ``default=True`` once the executor is gone: an unshown
+    prompt must always decline rather than approve a destructive step.
+    """
+    executor = _CURRENT_EXECUTOR.get()
     if executor is None:
-        return default
+        return False
     return executor.confirm_blocking(message, default)
 
 
@@ -453,8 +477,7 @@ class ExecutionScreen(Screen):
         self.run_worker(self._execute(), exclusive=True)
 
     async def _execute(self) -> None:
-        global _CURRENT_EXECUTOR
-        _CURRENT_EXECUTOR = self
+        token = _CURRENT_EXECUTOR.set(self)
 
         from automation_tools.core import prompt
         from automation_tools.core.logger import redirect_console
@@ -475,7 +498,8 @@ class ExecutionScreen(Screen):
             # alive after the screen had gone.
             self._cancel_event.set()
             sink.flush()
-            _CURRENT_EXECUTOR = None
+            sink.close()
+            _CURRENT_EXECUTOR.reset(token)
             self._done = True
             # We're back on the event-loop thread here (asyncio.to_thread
             # has returned), so call _mark_done directly rather than via
@@ -749,6 +773,15 @@ class ToolScreen(Screen):
 
     async def _run_tool(self, fn: Callable, **kwargs) -> None:
         """Push an ExecutionScreen that runs `fn(**kwargs)` inside Textual."""
+        from automation_tools.core.registry import get_tool
+
+        spec = get_tool(type(self).__name__)
+        if spec is not None and not spec.is_available():
+            hint = spec.install_hint() or ""
+            self._err(
+                f"Optional extra [{spec.extra}] is not installed. Run: {hint}"
+            )
+            return
         self._clear_err()
         self.app.push_screen(ExecutionScreen(self.TOOL_TITLE, fn, kwargs))
 

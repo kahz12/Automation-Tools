@@ -1,21 +1,14 @@
 import argparse
-
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser
 import base64
-import getpass
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 import os
 import re
 import struct
-from contextlib import contextmanager
-from dataclasses import dataclass
-from contextlib import suppress
-from typing import BinaryIO, Callable, Dict, List, Optional, Tuple
+from typing import BinaryIO, Callable, Dict, Iterator, List, Optional, Tuple
 
-
-from automation_tools.core import fs
-
-from automation_tools.core import prompt
+from automation_tools.core import cancel, fs, prompt
+from automation_tools.core.cli import ArgumentParser, run_cli
 from automation_tools.core.logger import (
     console,
     print_error,
@@ -23,6 +16,8 @@ from automation_tools.core.logger import (
     print_success,
     print_warning,
 )
+from automation_tools.core.registry import missing_extra_message
+from automation_tools.core.result import ToolResult, record_result
 
 # Encrypt or decrypt any file (or a whole folder) with a password, using only
 # the `cryptography` library so it runs the same on Linux, Windows and
@@ -112,6 +107,7 @@ MAX_KDF_MEMORY = 1 << 30      # 1 GiB
 MAX_SCRYPT_N = 1 << 22
 MAX_ITERATIONS = 50_000_000   # ATVAULT1 files only
 MAX_CHUNK_LOG2 = 26           # 64 MiB
+MAX_V1_FILE_BYTES = 256 * 1024 * 1024  # 256 MiB ceiling before in-memory Fernet decrypt
 
 MIN_PASSWORD_LEN = 12
 
@@ -220,16 +216,10 @@ def _aad(header: bytes, counter: int, final: bool) -> bytes:
 
 # ── Files ────────────────────────────────────────────────────────────────────
 def _unique_path(path: str) -> str:
-    """Returns `path` or, if it already exists, the same name with a _1, _2… suffix."""
-    if not os.path.exists(path):
-        return path
-    base, ext = os.path.splitext(path)
-    i = 1
-    while True:
-        candidate = f"{base}_{i}{ext}"
-        if not os.path.exists(candidate):
-            return candidate
-        i += 1
+    """Returns `path` or a non-colliding sibling, preserving inner extensions before ``.enc``."""
+    resolved = fs.unique_path(path, policy="rename", suffix_before_ext=ENC_SUFFIX)
+    assert resolved is not None
+    return resolved
 
 
 def _quiet_remove(path: str) -> None:
@@ -238,32 +228,10 @@ def _quiet_remove(path: str) -> None:
 
 
 @contextmanager
-def _atomic_write(path: str):
-    """Writes through a temporary file and renames it only once it is on disk.
-
-    Two things go wrong without this. A crash halfway through leaves a
-    half-written .enc that looks like a real one, and with --remove-originals
-    the source is deleted right after, so the data is gone. And on decryption
-    the output must not appear at its final name until every chunk has been
-    authenticated, or a truncated file leaves behind plaintext that looks whole.
-    """
-    tmp = _unique_path(path + PART_SUFFIX)
-    handle = open(tmp, "wb")
-    try:
-        # Best effort: on Android's shared storage the mode is fixed by the
-        # mount, but wherever it works a decrypted secret is not world-readable.
-        with suppress(OSError):
-            os.chmod(tmp, 0o600)
+def _atomic_write(path: str) -> Iterator[BinaryIO]:
+    """Writes through a random temporary sibling with 0o600 permissions and atomic replace."""
+    with fs.atomic_write(path, mode="wb", perms=0o600, fsync=True) as handle:
         yield handle
-        handle.flush()
-        os.fsync(handle.fileno())
-    except BaseException:
-        handle.close()
-        _quiet_remove(tmp)
-        raise
-    else:
-        handle.close()
-        os.replace(tmp, path)
 
 
 def shred_file(path: str, block: int = 1 << 20) -> None:
@@ -311,15 +279,28 @@ def _collect_files(path: str, action: str, recursive: bool,
             if _wanted(os.path.basename(full))]
 
 
-def _out_path(src: str, action: str, output_dir: Optional[str]) -> str:
-    """Computes the destination path for one file, avoiding collisions."""
+def _out_path(
+    src: str,
+    action: str,
+    output_dir: Optional[str],
+    root_path: Optional[str] = None,
+) -> str:
+    """Computes the destination path for one file, preserving relative structure under ``output_dir``."""
     if action == "encrypt":
         name = os.path.basename(src) + ENC_SUFFIX
     else:  # decrypt: strip the .enc suffix (or add .dec if it has none)
         base = os.path.basename(src)
         name = base[: -len(ENC_SUFFIX)] if base.lower().endswith(ENC_SUFFIX) else base + ".dec"
 
-    target_dir = output_dir if output_dir else os.path.dirname(src) or "."
+    if output_dir:
+        if root_path and os.path.isdir(root_path):
+            rel_dir = os.path.dirname(os.path.relpath(src, root_path))
+            target_dir = os.path.join(output_dir, rel_dir) if rel_dir not in ("", ".") else output_dir
+        else:
+            target_dir = output_dir
+        os.makedirs(target_dir, exist_ok=True)
+    else:
+        target_dir = os.path.dirname(src) or "."
     return _unique_path(os.path.join(target_dir, name))
 
 
@@ -449,7 +430,12 @@ def decrypt_file(input_path: str, password: str, output_path: str,
             with _atomic_write(output_path) as out:
                 _decrypt_v2(handle, header, password, out, key_cache)
         elif magic == MAGIC_V1:
-            raw = magic + handle.read()
+            size = os.fstat(handle.fileno()).st_size
+            if size > MAX_V1_FILE_BYTES:
+                raise ValueError(
+                    f"legacy ATVAULT1 file exceeds {MAX_V1_FILE_BYTES // (1 << 20)} MiB safety cap"
+                )
+            raw = magic + handle.read(MAX_V1_FILE_BYTES)
             with _atomic_write(output_path) as out:
                 _decrypt_v1(raw, password, out, key_cache)
         else:
@@ -481,8 +467,15 @@ def _accept_weak_password() -> bool:
     return prompt.confirm("Use it anyway?", default=False)
 
 
-def _prompt_password(action: str, prompt: Callable[[str], str] = getpass.getpass,
-                     accept_weak: Callable[[], bool] = _accept_weak_password) -> Optional[str]:
+def _default_secret_prompt(label: str) -> str:
+    return prompt.get_secret(label) or ""
+
+
+def _prompt_password(
+    action: str,
+    prompt: Callable[[str], str] = _default_secret_prompt,
+    accept_weak: Callable[[], bool] = _accept_weak_password,
+) -> Optional[str]:
     """Asks the user for the vault password.
 
     Encrypting asks twice and requires both entries to match: a typo there seals
@@ -559,7 +552,7 @@ def run_vault(
     Returns True only if at least one file was processed and none failed.
     """
     if not HAS_CRYPTO:
-        print_error("The 'cryptography' library is not installed. Install it with 'pip install cryptography'.")
+        print_error(missing_extra_message("crypto", "cryptography"))
         return False
     if action not in ("encrypt", "decrypt"):
         print_error(f"Unknown action: '{action}'. Use 'encrypt' or 'decrypt'.")
@@ -611,10 +604,12 @@ def run_vault(
 
     done = 0
     failed = 0
+    written_files: List[str] = []
+    root_dir = path if os.path.isdir(path) else None
     for src in files:
         cancel.check()
-        out = _out_path(src, action, output_dir)
-        rel = os.path.basename(src)
+        out = _out_path(src, action, output_dir, root_path=root_dir)
+        rel = os.path.relpath(src, root_dir) if root_dir else os.path.basename(src)
         try:
             if action == "encrypt":
                 encrypt_file(src, master_key, kdf_salt, params, out)
@@ -624,11 +619,12 @@ def run_vault(
             if remove_originals:
                 shred_file(src) if shred else os.remove(src)
             console.print(f"  ✓ {rel} → '{os.path.basename(out)}'")
+            written_files.append(out)
             done += 1
         except AUTH_ERRORS:
             print_error(f"{rel}: wrong password or the file is corrupted/tampered.")
             failed += 1
-        except (ValueError, OSError) as e:  # malformed vault file, or a read/write failure
+        except (ValueError, OSError, struct.error) as e:  # malformed vault file, overflow, or I/O error
             print_error(f"{rel}: {e}")
             failed += 1
 
@@ -640,7 +636,13 @@ def run_vault(
     if failed:
         print_warning(f"{failed} file(s) could not be processed.")
 
-    return failed == 0 and done > 0
+    ok = failed == 0 and done > 0
+    record_result(ToolResult(
+        ok=ok,
+        data={"action": action, "processed": done, "failed": failed},
+        files=written_files,
+    ))
+    return ok
 
 
 def main() -> None:
@@ -659,22 +661,26 @@ def main() -> None:
                         help="Overwrite each original before deleting it (implies --remove-originals).")
     parser.add_argument("--no-recursive", action="store_true",
                         help="Do not recurse into subfolders.")
+    parser.add_argument("-y", "--yes", action="store_true",
+                        help="Approve destructive confirmations without prompting.")
     args = parser.parse_args()
 
-    password = _password_from_args(args)
-    if not password:
-        raise SystemExit(1)
+    def _run() -> bool:
+        with prompt.auto_yes(args.yes):
+            password = _password_from_args(args)
+            if not password:
+                return False
+            return run_vault(
+                path=args.path,
+                action=args.action,
+                password=password,
+                output_dir=args.out_dir,
+                remove_originals=args.remove_originals,
+                recursive=not args.no_recursive,
+                shred=args.shred,
+            )
 
-    ok = run_vault(
-        path=args.path,
-        action=args.action,
-        password=password,
-        output_dir=args.out_dir,
-        remove_originals=args.remove_originals,
-        recursive=not args.no_recursive,
-        shred=args.shred,
-    )
-    raise SystemExit(0 if ok else 1)
+    run_cli(_run)
 
 
 if __name__ == "__main__":

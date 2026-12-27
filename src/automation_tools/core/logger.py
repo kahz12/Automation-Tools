@@ -1,8 +1,11 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar
 import logging
 import os
 import re
-from contextlib import contextmanager
-from typing import Any
+from typing import Any, Iterator, Optional
 
 from rich.console import Console
 from rich.errors import MarkupError, StyleError
@@ -58,27 +61,57 @@ class SafeConsole(Console):
             return super().render_str(text, **{**kwargs, "markup": False})
 
 
-console = SafeConsole()
+_redirected_console: ContextVar[Optional[SafeConsole]] = ContextVar(
+    "atools_redirected_console", default=None
+)
+
+
+class _ContextSafeConsole(SafeConsole):
+    """Thread- and context-safe singleton proxy over ``SafeConsole``.
+
+    Tools bind ``from automation_tools.core.logger import console`` at import
+    time. Instead of mutating the shared instance in place via ``__init__``
+    (which replaces Rich's internal RLock on a live console and races with
+    abandoned worker threads), ``redirect_console`` installs a dedicated
+    ``SafeConsole`` in a ``ContextVar`` and this proxy forwards attribute
+    access to it.
+    """
+
+    def __getattribute__(self, name: str) -> Any:
+        if name in ("__class__", "__dict__"):
+            return object.__getattribute__(self, name)
+        target = _redirected_console.get()
+        if target is not None:
+            return getattr(target, name)
+        return object.__getattribute__(self, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        target = _redirected_console.get()
+        if target is not None:
+            setattr(target, name, value)
+            return
+        object.__setattr__(self, name, value)
+
+
+console: SafeConsole = _ContextSafeConsole()
 
 
 @contextmanager
-def redirect_console(file, width: int = 100):
-    """Sends everything the tools print into `file` while the block runs.
-
-    Every tool holds a reference to the console object itself, so the TUI
-    cannot simply hand them a different one; the object has to be reconfigured
-    in place. Re-running `__init__` is how rich's own `reconfigure()` does
-    that, which beats reaching into `_file`, `_force_terminal`, `_color_system`
-    and `_width` one by one and hoping they keep those names.
-    """
-    # Re-running __init__ on a live instance is what rich's own reconfigure()
-    # does; type checkers dislike it on principle.
-    console.__init__(file=file, force_terminal=True,  # type: ignore[misc]
-                     color_system="truecolor", width=width)
+def redirect_console(file: Any, width: int = 100) -> Iterator[SafeConsole]:
+    """Routes everything the tools print in this context into ``file``."""
+    target = SafeConsole(
+        file=file,
+        force_terminal=True,
+        color_system="truecolor",
+        width=width,
+        height=25,
+    )
+    token = _redirected_console.set(target)
     try:
         yield console
     finally:
-        console.__init__()  # type: ignore[misc]
+        _redirected_console.reset(token)
+
 
 # Every colour the project uses, in one place so the CLI and the TUI agree.
 PALETTE = {

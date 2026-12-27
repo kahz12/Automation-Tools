@@ -19,6 +19,7 @@ A tool can be busy in three ways, and each needs a different answer:
 """
 from __future__ import annotations
 
+import contextvars
 import os
 import signal
 import subprocess  # nosec B404 - only runs fixed external tools with argument lists, never a shell
@@ -34,7 +35,12 @@ _POLL_SECONDS = 0.1
 # What a child process gets to shut down cleanly before it is killed outright.
 _GRACE_SECONDS = 3.0
 
-_event: Optional[threading.Event] = None
+_event_var: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar(
+    "atools_cancel_event", default=None
+)
+_output_capture_var: contextvars.ContextVar[Optional[Callable[[str], Any]]] = (
+    contextvars.ContextVar("atools_subprocess_output_sink", default=None)
+)
 
 
 class Cancelled(BaseException):
@@ -52,27 +58,34 @@ class Cancelled(BaseException):
 def scope(event: threading.Event) -> Iterator[None]:
     """Makes `event` the cancel signal for whatever runs inside the block.
 
-    Open it on the thread running the tool, not on the one that started it. If
-    that one goes away first, as it does when the app quits mid-run, the scope
-    closes with it and the tool never hears that it should stop.
+    Uses a ``ContextVar`` so concurrent runs or abandoned threads never clobber
+    each other's cancellation state.
     """
-    global _event
-    previous = _event
-    _event = event
+    token = _event_var.set(event)
     try:
         yield
     finally:
-        _event = previous
+        _event_var.reset(token)
+
+
+@contextmanager
+def capture_subprocess_output(sink: Callable[[str], Any]) -> Iterator[None]:
+    """Routes uncaptured subprocess stdout/stderr into ``sink`` (used by ``--json``)."""
+    token = _output_capture_var.set(sink)
+    try:
+        yield
+    finally:
+        _output_capture_var.reset(token)
 
 
 def active() -> bool:
     """Whether a front end is able to cancel what is running."""
-    return _event is not None
+    return _event_var.get() is not None
 
 
 def requested() -> bool:
     """Whether the user has asked to stop."""
-    event = _event
+    event = _event_var.get()
     return event is not None and event.is_set()
 
 
@@ -84,7 +97,7 @@ def check() -> None:
 
 def sleep(seconds: float) -> None:
     """`time.sleep` that a cancel cuts short."""
-    event = _event
+    event = _event_var.get()
     if event is None:
         time.sleep(seconds)
     elif event.wait(seconds):
@@ -123,7 +136,7 @@ def interruptible(
     `on_abandoned` receives the result if one arrives after all, for whatever
     needs tidying up at the far end.
     """
-    event = _event
+    event = _event_var.get()
     if event is None:
         return call()
     check()
@@ -132,6 +145,7 @@ def interruptible(
     finished = threading.Event()
     lock = threading.Lock()
     state = {"done": False, "abandoned": False}
+    ctx = contextvars.copy_context()
 
     def target() -> None:
         """Runs the call and records its result or exception for the waiting thread."""
@@ -147,7 +161,7 @@ def interruptible(
             with suppress(Exception):  # Best effort, and nobody is left to tell.
                 on_abandoned(outcome["result"])
 
-    threading.Thread(target=target, daemon=True).start()
+    threading.Thread(target=ctx.run, args=(target,), daemon=True).start()
     while not finished.wait(_POLL_SECONDS):
         if event.is_set():
             with lock:
@@ -200,8 +214,30 @@ def run(
     over the screen. On the command line it keeps the terminal, which is what
     lets a program like yt-dlp draw its own progress bar.
     """
-    event = _event
+    event = _event_var.get()
+    capture_sink = _output_capture_var.get()
+
     if event is None:
+        if (
+            capture_sink is not None
+            and "stdout" not in kwargs
+            and not kwargs.get("capture_output")
+        ):
+            merged = dict(kwargs)
+            merged.setdefault("stdin", subprocess.DEVNULL)
+            merged["stdout"] = subprocess.PIPE
+            merged.setdefault("stderr", subprocess.STDOUT)
+            merged.setdefault("text", True)
+            merged.setdefault("encoding", "utf-8")
+            merged.setdefault("errors", "replace")
+            proc = subprocess.run(command, check=False, timeout=timeout, **merged)  # nosec B603
+            if proc.stdout:
+                capture_sink(proc.stdout)
+            if check and proc.returncode:
+                raise subprocess.CalledProcessError(
+                    proc.returncode, command, proc.stdout, proc.stderr
+                )
+            return proc
         return subprocess.run(command, check=check, timeout=timeout, **kwargs)  # nosec B603 - callers pass argument lists; no shell
 
     if event.is_set():
@@ -264,6 +300,7 @@ def _pump_lines(process: "subprocess.Popen[Any]", on_line: Callable[[str], None]
 __all__ = [
     "Cancelled",
     "active",
+    "capture_subprocess_output",
     "check",
     "checked",
     "interruptible",

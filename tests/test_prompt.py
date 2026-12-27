@@ -1,8 +1,7 @@
-"""Tests for the confirmation indirection.
+"""Tests for the confirmation indirection and context-local console redirection.
 
-Tools ask through `prompt.confirm`; the TUI answers by installing a handler
-with `confirm_backend` for the length of a run, so questionary itself is never
-patched and nothing outside this module carries the app's state.
+Tools ask through `prompt.confirm` and `prompt.get_secret`; the TUI and JSON
+CLI install handlers via ContextVars so concurrent runs never interfere.
 """
 import io
 
@@ -11,18 +10,14 @@ import pytest
 from automation_tools.core import logger, prompt
 
 
-def test_confirm_goes_to_questionary_by_default(monkeypatch):
+def test_confirm_goes_to_rich_confirm_by_default(monkeypatch):
     seen = {}
 
-    class Fake:
-        def __init__(self, message, default):
-            seen["message"], seen["default"] = message, default
+    def fake_ask(message, *, default=True, console=None):
+        seen["message"], seen["default"] = message, default
+        return True
 
-        def ask(self):
-            return True
-
-    monkeypatch.setattr(prompt.questionary, "confirm",
-                        lambda message, default=True: Fake(message, default))
+    monkeypatch.setattr(prompt.Confirm, "ask", staticmethod(fake_ask))
     assert prompt.confirm("¿seguro?", default=False) is True
     assert seen == {"message": "¿seguro?", "default": False}
 
@@ -43,7 +38,7 @@ def test_the_backend_is_removed_even_when_the_block_raises():
     with pytest.raises(RuntimeError):
         with prompt.confirm_backend(lambda m, d: True):
             raise RuntimeError("boom")
-    assert prompt._backend is None
+    assert prompt.current_backend() is None
 
 
 def test_backends_nest_and_unwind_in_order():
@@ -55,6 +50,17 @@ def test_backends_nest_and_unwind_in_order():
     assert called == ["inner", "outer"]
 
 
+def test_auto_yes_approves_confirmations_even_with_decline_backend():
+    with prompt.confirm_backend(lambda m, d: False), prompt.auto_yes(True):
+        assert prompt.confirm("Delete everything?", default=False) is True
+    assert prompt.is_auto_yes() is False
+
+
+def test_secret_backend_overrides_get_secret():
+    with prompt.secret_backend(lambda msg: "top-secret"):
+        assert prompt.get_secret("Password: ") == "top-secret"
+
+
 # ── console redirection ─────────────────────────────────────────────────────
 def test_redirect_console_captures_what_the_tools_print():
     sink = io.StringIO()
@@ -64,7 +70,7 @@ def test_redirect_console_captures_what_the_tools_print():
 
 
 def test_redirect_console_puts_the_console_back():
-    """The tools hold the console object itself, so it is reconfigured in place."""
+    """The tools hold the console object itself; redirection stays context-local."""
     before = (logger.console.file, logger.console.width, logger.console.is_terminal)
     with logger.redirect_console(io.StringIO()):
         assert logger.console.width == 100
@@ -81,14 +87,10 @@ def test_the_console_is_restored_even_when_the_tool_blows_up():
 
 
 def test_nobody_to_answer_is_a_no_even_when_the_default_is_yes(monkeypatch):
-    """Under cron or with stdin from /dev/null, prompt_toolkit raises EOFError."""
+    """Under cron or with stdin from /dev/null, Rich Confirm raises EOFError."""
 
-    class NoTerminal:
-        def __init__(self, message, default):
-            pass
+    def no_terminal(*_args, **_kwargs):
+        raise EOFError
 
-        def ask(self):
-            raise EOFError
-
-    monkeypatch.setattr(prompt.questionary, "confirm", NoTerminal)
+    monkeypatch.setattr(prompt.Confirm, "ask", staticmethod(no_terminal))
     assert prompt.confirm("Apply these renames?", default=True) is False

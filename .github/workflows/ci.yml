@@ -17,17 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every supported Python on Linux, plus one run each on Windows and
-        # macOS. The package claims to be OS independent and the path handling,
-        # the file permissions and the Downloads-folder lookup are exactly
-        # where that claim breaks, so it has to be tested somewhere other than
-        # ubuntu.
-        #
-        # 3.11 is the real floor: Pillow 13 (the first release with patched
-        # image decoders) and soupsieve 4 require it, and Python 3.10 reached
-        # end of life in October 2026.
         os: [ubuntu-latest]
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
         include:
           - os: windows-latest
             python-version: "3.13"
@@ -47,14 +38,52 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[all,dev]"
 
-      - name: Lint (pyflakes)
-        run: python -m pyflakes src/ tests/
+      - name: Lint (ruff)
+        run: python -m ruff check src/ tests/
 
       - name: Test (pytest)
         # The suite mocks every network/API path, so it runs fully offline.
         run: python -m pytest -q
+
+  core-only:
+    name: Core-only install (no optional extras)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install core + pytest only
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest
+
+      - name: Verify core tools and graceful missing-extra degradation
+        run: |
+          atools --list
+          atools --json --list
+          python -m pytest -q \
+            tests/test_config.py \
+            tests/test_logger.py \
+            tests/test_prompt.py \
+            tests/test_fs.py \
+            tests/test_report.py \
+            tests/test_cli_aliases.py \
+            tests/test_env_manager.py \
+            tests/test_archiver.py \
+            tests/test_duplicate_finder.py \
+            tests/test_space_cleaner.py \
+            tests/test_integrity.py \
+            tests/test_file_type.py \
+            tests/test_log_analyzer.py \
+            tests/test_organizer.py \
+            tests/test_renamer.py \
+            tests/test_password_generator.py
 
   quality:
     name: Coverage and types
@@ -62,7 +91,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
@@ -71,13 +101,13 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[all,dev]"
+
+      - name: Lint (ruff)
+        run: python -m ruff check src/ tests/
 
       - name: Coverage
-        # The floor is deliberately below where the suite actually sits: it is
-        # here to catch a chunk of the project losing its tests, not to force
-        # the number up one commit at a time.
-        run: python -m pytest -q --cov=automation_tools --cov-report=term-missing --cov-fail-under=60
+        run: python -m pytest -q --cov=automation_tools --cov-report=term-missing --cov-fail-under=65
 
       - name: Types (all package modules)
         run: python -m mypy src/

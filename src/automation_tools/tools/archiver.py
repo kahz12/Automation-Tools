@@ -1,15 +1,20 @@
-from automation_tools.core import cancel
-from automation_tools.core.cli import ArgumentParser
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime
 import fnmatch
 import os
 import shutil
+import stat
 import tarfile
-import zipfile
-from dataclasses import dataclass
-from datetime import datetime
+import time
 from typing import Any, Callable, List, Optional, Tuple
+import zipfile
 
-from automation_tools.core import fs
+from rich.table import Table
+
+from automation_tools.core import cancel, fs
+from automation_tools.core.cli import ArgumentParser, run_cli
+from automation_tools.core.fs import human_size
 from automation_tools.core.logger import (
     console,
     print_error,
@@ -17,8 +22,7 @@ from automation_tools.core.logger import (
     print_success,
     print_warning,
 )
-from rich.table import Table
-from contextlib import suppress
+from automation_tools.core.result import ToolResult, record_result
 
 # Bundle files and folders into a single compressed archive (a timestamped
 # backup), inspect an archive's contents, or extract one, using only the
@@ -54,17 +58,6 @@ class ArchiveEntry:
     size: int
 
 
-def human_size(n: int) -> str:
-    """Converts a byte count into a human-readable string (e.g., 1.5 GB)."""
-    units = ["B", "KB", "MB", "GB", "TB"]
-    size = float(n)
-    for unit in units:
-        if size < 1024 or unit == units[-1]:
-            return f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{n} B"
-
-
 def _timestamp() -> str:
     """Returns a filesystem-safe timestamp like 20260705_183000."""
     return datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -84,7 +77,7 @@ def _matches(patterns: List[str], arcname: str) -> bool:
 
 def _is_hidden(rel: str) -> bool:
     """True if any component of the path (relative to a source root) is a dotfile."""
-    return any(part.startswith(".") for part in rel.split("/") if part)
+    return fs.is_hidden(rel)
 
 
 def _iter_source_files(source: str):
@@ -121,17 +114,21 @@ def collect_entries(
     sources: List[str],
     exclude: Optional[List[str]] = None,
     include_hidden: bool = False,
+    skip_output: Optional[str] = None,
 ) -> List[ArchiveEntry]:
     """Gathers the files to archive from one or more source paths, applying the
-    exclude patterns and (unless include_hidden) skipping dotfiles.
+    exclude patterns and (unless include_hidden) skipping dotfiles and ``skip_output``.
     """
     exclude = exclude or []
     entries: List[ArchiveEntry] = []
     seen: set = set()
+    skip_abs = os.path.normcase(os.path.abspath(skip_output)) if skip_output else None
 
     for source in sources:
         root_name = os.path.basename(os.path.abspath(source).rstrip(os.sep))
         for fp, arcname in _iter_source_files(source):
+            if skip_abs and os.path.normcase(os.path.abspath(fp)) == skip_abs:
+                continue
             # `rel` is the part below the source root, used for the hidden check
             # so that archiving a hidden folder itself still works.
             rel = arcname[len(root_name) + 1:] if arcname.startswith(root_name + "/") else ""
@@ -274,11 +271,37 @@ def _copy_bounded(src, out, remaining: int) -> int:
     return written
 
 
+def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
+    """True when UNIX mode bits stored in a ZIP entry mark it as a symlink."""
+    unix_mode = info.external_attr >> 16
+    return stat.S_ISLNK(unix_mode)
+
+
+def _apply_extracted_metadata(target: str, *, mode: int = 0, mtime: Optional[float] = None) -> None:
+    """Restores safe permission bits (e.g. executable) and modification time."""
+    if os.name == "posix" and mode:
+        safe_mode = mode & 0o777
+        # Strip setuid/setgid/sticky and world-write bits while keeping exec bits.
+        safe_mode &= 0o755
+        if safe_mode:
+            with suppress(OSError):
+                os.chmod(target, safe_mode)
+    if mtime is not None and mtime > 0:
+        with suppress(OSError):
+            os.utime(target, (mtime, mtime))
+
+
 def _write_zip_member(
     zf: zipfile.ZipFile, info: zipfile.ZipInfo, target: str, remaining: int = MAX_EXTRACT_TOTAL_BYTES
 ) -> int:
     with zf.open(info) as src, open(target, "wb") as out:
-        return _copy_bounded(src, out, remaining)
+        written = _copy_bounded(src, out, remaining)
+    unix_mode = info.external_attr >> 16
+    mtime: Optional[float] = None
+    with suppress(ValueError, OverflowError):
+        mtime = time.mktime(info.date_time + (0, 0, -1))
+    _apply_extracted_metadata(target, mode=unix_mode, mtime=mtime)
+    return written
 
 
 def _write_tar_member(
@@ -288,7 +311,9 @@ def _write_tar_member(
     if src is None:
         return 0
     with src, open(target, "wb") as out:
-        return _copy_bounded(src, out, remaining)
+        written = _copy_bounded(src, out, remaining)
+    _apply_extracted_metadata(target, mode=member.mode, mtime=float(member.mtime))
+    return written
 
 
 def extract_archive(
@@ -353,6 +378,9 @@ def extract_archive(
         if kind == "zip":
             with zipfile.ZipFile(archive_path) as zf:
                 for info in zf.infolist():
+                    if _is_zip_symlink(info):
+                        skipped.append((info.filename, "special member (symlink)"))
+                        continue
                     def write_zip_member(target: str, rem: int, member: zipfile.ZipInfo = info) -> int:
                         """Extracts this zip member to target within the remaining size budget."""
                         return _write_zip_member(zf, member, target, rem)
@@ -405,13 +433,15 @@ def _run_create(
         return False
 
     fmt = fmt if fmt in ARCHIVE_FORMATS else DEFAULT_FORMAT
+    output = _ensure_extension(output or _default_output(sources, fmt), fmt)
     print_step(f"Collecting files from {len(sources)} source(s)…")
-    entries = collect_entries(sources, exclude=exclude, include_hidden=include_hidden)
+    entries = collect_entries(
+        sources, exclude=exclude, include_hidden=include_hidden, skip_output=output,
+    )
     if not entries:
         print_warning("No files matched — nothing to archive.")
         return False
 
-    output = _ensure_extension(output or _default_output(sources, fmt), fmt)
     total = sum(e.size for e in entries)
 
     _print_entries("Files to archive", [(e.arcname, e.size) for e in entries])
@@ -433,6 +463,11 @@ def _run_create(
     packed = os.path.getsize(output) if os.path.exists(output) else 0
     ratio = f" ({packed / total * 100:.0f}% of original)" if total and packed < total else ""
     print_success(f"Archive created: {output} — {human_size(packed)}{ratio}")
+    record_result(ToolResult(
+        ok=True,
+        data={"action": "create", "format": fmt, "entries": len(entries), "packed_bytes": packed},
+        files=[output],
+    ))
     return True
 
 
@@ -559,7 +594,7 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    ok = run_archiver(
+    run_cli(lambda: run_archiver(
         action=args.action,
         sources=getattr(args, "sources", None),
         archive=getattr(args, "archive", None),
@@ -570,8 +605,7 @@ def main() -> None:
         dest=getattr(args, "dest", None),
         apply=getattr(args, "apply", False),
         overwrite=getattr(args, "overwrite", False),
-    )
-    raise SystemExit(0 if ok else 1)
+    ))
 
 
 if __name__ == "__main__":
