@@ -320,4 +320,55 @@ PathPickerModal Button {
 }
 """
 
-__all__ = ["_CSS", "_EXEC_CSS", "_MODAL_CSS", "_PICKER_CSS"]
+# ── Preset manager modal CSS ───────────────────────────────────────────────
+_PRESET_CSS = """
+PresetModal {
+    align: center middle;
+}
+#preset-dialog {
+    background: #0d0d1a;
+    border: heavy #7c3aed;
+    padding: 1 2;
+    width: 72;
+    max-width: 90%;
+    height: auto;
+}
+#preset-title {
+    color: #22d3ee;
+    text-style: bold;
+    margin: 0 0 1 0;
+    height: 1;
+}
+#preset-status {
+    color: #94a3b8;
+    margin: 0 0 1 0;
+    height: auto;
+}
+#preset-row {
+    height: auto;
+    align: center middle;
+    margin-top: 1;
+}
+PresetModal Button {
+    margin: 0 1;
+    min-width: 12;
+}
+#preset-load-btn, #preset-save-btn {
+    background: #7c3aed;
+    color: #ffffff;
+    border: heavy #a78bfa;
+    text-style: bold;
+}
+#preset-del-btn {
+    background: #7f1d1d;
+    color: #ffffff;
+    border: heavy #ef4444;
+}
+#preset-cancel-btn {
+    background: #0d0d1a;
+    color: #94a3b8;
+    border: heavy #374151;
+}
+"""
+
+__all__ = ["_CSS", "_EXEC_CSS", "_MODAL_CSS", "_PICKER_CSS", "_PRESET_CSS"]

@@ -114,13 +114,32 @@ def collect_completion_data() -> Dict[str, Tuple[List[str], List[str]]]:
 
 def _generate_bash(data: Dict[str, Tuple[List[str], List[str]]]) -> str:
     slugs = sorted(data)
-    all_cmds = " ".join(["--list", "--help", "--json", "completions", *slugs])
+    meta = ["completions", "preset", "pipeline", "watch"]
+    all_cmds = " ".join(["--list", "--help", "--json", *meta, *slugs])
     tui_cmds = " ".join(["--list", "--help", *slugs])
 
     cases: List[str] = []
     cases.append(
         '        completions|completion)\n'
         '            COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )\n'
+        '            return 0\n'
+        '            ;;'
+    )
+    cases.append(
+        '        preset|presets)\n'
+        '            COMPREPLY=( $(compgen -W "list show save delete run --tool --file --help" -- "$cur") )\n'
+        '            return 0\n'
+        '            ;;'
+    )
+    cases.append(
+        '        pipeline)\n'
+        '            COMPREPLY=( $(compgen -W "run exec --input --work-dir --continue-on-error --help" -- "$cur") )\n'
+        '            return 0\n'
+        '            ;;'
+    )
+    cases.append(
+        '        watch)\n'
+        '            COMPREPLY=( $(compgen -W "--tool --preset --pipeline --recursive --ext --exclude --poll --debounce --once --max-events --max-seconds --help" -- "$cur") )\n'
         '            return 0\n'
         '            ;;'
     )
@@ -153,7 +172,7 @@ _atools_complete() {{
     fi
     cmd="${{COMP_WORDS[1]}}"
     if [[ "$cmd" == "--json" && $COMP_CWORD -eq 2 ]]; then
-        COMPREPLY=( $(compgen -W "{" ".join(["--list", "completions", *slugs])}" -- "$cur") )
+        COMPREPLY=( $(compgen -W "{" ".join(["--list", *meta, *slugs])}" -- "$cur") )
         return 0
     fi
     if [[ "$cmd" == "--json" ]]; then
@@ -190,7 +209,18 @@ def _generate_zsh(data: Dict[str, Tuple[List[str], List[str]]]) -> str:
     cases: List[str] = [
         "        completions|completion)\n"
         "            compadd bash zsh fish\n"
-        "            ;;"
+        "            ;;",
+        "        preset|presets)\n"
+        "            compadd list show save delete run --tool --file --help\n"
+        "            ;;",
+        "        pipeline)\n"
+        "            compadd run exec --input --work-dir --continue-on-error --help\n"
+        "            _files\n"
+        "            ;;",
+        "        watch)\n"
+        "            compadd -- --tool --preset --pipeline --recursive --ext --exclude --poll --debounce --once --max-events --max-seconds --help\n"
+        "            _files\n"
+        "            ;;",
     ]
     for slug in slugs:
         flags, subcmds = data[slug]
@@ -211,6 +241,9 @@ _atools_tools() {{
     local -a tools
     tools=(
         'completions:Generate shell completion script'
+        'preset:Save, list or run shared CLI/TUI presets'
+        'pipeline:Chain tools sequentially (TOML/JSON or inline)'
+        'watch:Watch a folder and trigger tools on settled files'
         '--list:List all available tools'
         '--json:Emit structured JSON output'
 {tool_entries}
@@ -258,9 +291,14 @@ def _generate_fish(data: Dict[str, Tuple[List[str], List[str]]]) -> str:
         "# Install: atools completions fish | source",
         "",
         "complete -c atools -n '__fish_use_subcommand' -a 'completions' -d 'Generate shell completions'",
+        "complete -c atools -n '__fish_use_subcommand' -a 'preset' -d 'Manage and run shared presets'",
+        "complete -c atools -n '__fish_use_subcommand' -a 'pipeline' -d 'Run multi-tool pipelines'",
+        "complete -c atools -n '__fish_use_subcommand' -a 'watch' -d 'Watch a directory and trigger tools'",
         "complete -c atools -n '__fish_use_subcommand' -l list -d 'List available tools'",
         "complete -c atools -n '__fish_use_subcommand' -l json -d 'Output structured JSON'",
         "complete -c atools -n '__fish_seen_subcommand_from completions completion' -f -a 'bash zsh fish'",
+        "complete -c atools -n '__fish_seen_subcommand_from preset presets' -f -a 'list show save delete run'",
+        "complete -c atools -n '__fish_seen_subcommand_from pipeline' -f -a 'run exec'",
         "",
     ]
     for slug in slugs:

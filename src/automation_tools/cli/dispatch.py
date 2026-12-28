@@ -26,7 +26,7 @@ from automation_tools.core.result import capture_result
 # and help text stays defined in one place: the tool itself.
 
 USAGE = (
-    "atools <tool> [options]    ·    atools --list    ·    "
+    "atools <tool|preset|pipeline|watch> [options]    ·    atools --list    ·    "
     "atools completions [bash|zsh|fish]    ·    atools <tool> --help"
 )
 
@@ -218,6 +218,36 @@ def main(argv: Optional[List[str]] = None) -> None:
                          "shell": shell.lower(), "script": script, "output": script}, 0)
         sys.stdout.write(script)
         raise SystemExit(0)
+
+    if name in ("preset", "presets", "pipeline", "watch"):
+        from automation_tools.cli.workflows import (
+            run_pipeline_command,
+            run_preset_command,
+            run_watch_command,
+        )
+
+        setup_logger()
+        load_environment()
+        canonical = "preset" if name in ("preset", "presets") else name
+        handler = {
+            "preset": run_preset_command,
+            "pipeline": run_pipeline_command,
+            "watch": run_watch_command,
+        }[canonical]
+        old_soft_wrap = console.soft_wrap
+        console.soft_wrap = json_mode or not console.is_terminal
+        old_argv = sys.argv
+        sys.argv = [f"atools {canonical}"] + rest
+        try:
+            if json_mode:
+                _run_json(canonical, lambda: handler(rest), rest)
+            raise SystemExit(exit_code(handler(rest)))
+        except KeyboardInterrupt:
+            console.print()
+            raise SystemExit(130)
+        finally:
+            sys.argv = old_argv
+            console.soft_wrap = old_soft_wrap
 
     if name not in available_tools():
         if json_mode:

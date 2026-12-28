@@ -30,7 +30,10 @@ from automation_tools.cli.screens.execution import (
     tui_confirm,
 )
 from automation_tools.cli.screens.picker import PathPickerModal
-from automation_tools.cli.screens.styles import _CSS, _EXEC_CSS, _MODAL_CSS, _PICKER_CSS
+from automation_tools.cli.screens.preset_modal import PresetModal
+from automation_tools.cli.screens.styles import (
+    _CSS, _EXEC_CSS, _MODAL_CSS, _PICKER_CSS, _PRESET_CSS,
+)
 
 # Multi-path Input widget IDs where Ctrl+O appends instead of replacing.
 _MULTI_PATH_INPUT_IDS = frozenset({
@@ -120,6 +123,7 @@ class ToolScreen(Screen):
         Binding("escape", "go_back", "Back"),
         Binding("ctrl+r", "do_run", "Run"),
         Binding("ctrl+o", "browse_path", "Browse path"),
+        Binding("ctrl+b", "manage_presets", "Presets"),
     ]
 
     def compose(self) -> ComposeResult:
@@ -171,6 +175,87 @@ class ToolScreen(Screen):
             focused.focus()
 
         self.app.push_screen(PathPickerModal(initial_path=initial), _on_picked)
+
+    def _collect_form_fields(self) -> dict[str, Any]:
+        """Captures non-secret widget state for saving into a TUI preset."""
+        fields: dict[str, Any] = {}
+        for widget in self.query("Input, Switch, Select, RadioSet"):
+            wid = widget.id
+            if not wid:
+                continue
+            if isinstance(widget, Input):
+                # Never serialize secrets (passwords, API keys) to disk.
+                if widget.password or "password" in wid or "key" in wid:
+                    continue
+                fields[wid] = widget.value
+            elif isinstance(widget, Switch):
+                fields[wid] = bool(widget.value)
+            elif isinstance(widget, Select):
+                if widget.value is not Select.BLANK:
+                    fields[wid] = str(widget.value)
+            elif isinstance(widget, RadioSet):
+                btn = widget.pressed_button
+                if btn is not None and btn.id:
+                    fields[wid] = btn.id
+        return fields
+
+    def _apply_form_fields(self, fields: dict[str, Any]) -> int:
+        """Restores saved preset widget values onto this screen."""
+        from textual.widgets import RadioButton
+
+        applied = 0
+        for wid, value in fields.items():
+            try:
+                widget = self.query_one(f"#{wid}")
+            except QueryError:
+                continue
+            if isinstance(widget, Input):
+                if widget.password or "password" in wid or "key" in wid:
+                    continue
+                widget.value = str(value)
+                applied += 1
+            elif isinstance(widget, Switch):
+                widget.value = bool(value)
+                applied += 1
+            elif isinstance(widget, Select):
+                with suppress(Exception):
+                    widget.value = value
+                    applied += 1
+            elif isinstance(widget, RadioSet) and isinstance(value, str):
+                with suppress(QueryError):
+                    self.query_one(f"#{value}", RadioButton).value = True
+                    applied += 1
+        return applied
+
+    def action_manage_presets(self) -> None:
+        """Opens the Save / Load Preset modal for this tool screen."""
+        from automation_tools.core.registry import get_tool
+
+        spec = get_tool(type(self).__name__)
+        slug = spec.slug if spec is not None else type(self).__name__.lower()
+        current = self._collect_form_fields()
+
+        def _on_done(outcome: Optional[tuple[str, Any]]) -> None:
+            if not outcome:
+                return
+            kind, payload = outcome
+            if kind == "load" and hasattr(payload, "fields"):
+                count = self._apply_form_fields(payload.fields)
+                with suppress(QueryError):
+                    slot = self.query_one("#error-msg", Static)
+                    slot.update(Text(
+                        f"✓  Loaded preset '{payload.name}' ({count} field(s)).",
+                        style="bold #22c55e",
+                    ))
+            elif kind == "saved":
+                with suppress(QueryError):
+                    slot = self.query_one("#error-msg", Static)
+                    slot.update(Text(
+                        f"✓  Saved preset '{payload}'.",
+                        style="bold #22c55e",
+                    ))
+
+        self.app.push_screen(PresetModal(slug, current), _on_done)
 
     @on(Button.Pressed, "#back-btn")
     def _on_back(self) -> None:
@@ -372,9 +457,11 @@ __all__ = [
     "_EXEC_CSS",
     "_MODAL_CSS",
     "_PICKER_CSS",
+    "_PRESET_CSS",
     "ConfirmModal",
     "ExecutionScreen",
     "PathPickerModal",
+    "PresetModal",
     "ProviderFieldMixin",
     "ToolScreen",
     "tui_confirm",

@@ -103,10 +103,32 @@ cp .env.example .env
 | Qwen | `qwen` | `DASHSCOPE_API_KEY` | Text, vision |
 | MiniMax | `minimax` | `MINIMAX_API_KEY` | Text, vision |
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` | Text |
+| Ollama (Local) | `ollama` | `OLLAMA_API_KEY` *(optional)* | Text, vision |
+| LM Studio (Local) | `lmstudio` | `LMSTUDIO_API_KEY` *(optional)* | Text, vision |
 
-Set `AI_PROVIDER` to change the default, or pass `--provider` and `--model` on
-any AI command. The price monitor and the Instagram downloader have their own
-settings, covered in the user guide.
+Set `AI_PROVIDER` to change the default, `AI_BASE_URL` (or `--base-url`) to
+target any OpenAI-compatible server, and `AI_MODEL` (or `--model`) to override
+the model. Batch tools also accept `--workers N` for parallel processing.
+
+## Workflows, Presets, Watch & Completions
+
+```bash
+# Deep-link straight into a tool inside the TUI (Ctrl+O browses paths, Ctrl+B manages presets)
+automation-tools flac_check
+
+# Generate shell completions (bash, zsh or fish)
+eval "$(atools completions bash)"
+
+# Save and re-run shared CLI/TUI presets (JSON or TOML)
+atools preset save resize-web image_processor -- --op resize --max-size 1600 --workers 4
+atools preset run resize-web ./photos
+
+# Chain tools into a pipeline (declarative TOML/JSON or inline)
+atools pipeline exec "web_clipper {input} --no-images" "summarizer {prev_file}" --input https://example.com
+
+# Watch a directory with debounce (pure Python, ignores .part/.crdownload/.tmp)
+atools watch ~/Downloads --ext .jpg .png --tool image_processor -- "{path}" --op compress --quality 80
+```
 
 ## Documentation
 
