@@ -1,4 +1,4 @@
-"""Phase 2 tests: expanded AI layer, bounded concurrency, streaming I/O, and module decomposition."""
+"""Tests for local AI providers, retries, chunking, bounded concurrency, and streaming I/O."""
 from __future__ import annotations
 
 import asyncio
@@ -318,7 +318,7 @@ def test_map_concurrent_propagates_cancel_contextvar():
             parallel.map_concurrent(list(range(20)), work, workers=4)
 
 
-# ── Tool upgrades: concurrency, streaming & AI enhancements ──────────────────
+# ── Tools: concurrency, streaming, and AI workflows ──────────────────────────
 def test_duplicate_finder_three_stage_pipeline_and_workers(tmp_path):
     # Same size (200 KiB), different head/tail -> quick hash separates without full hash.
     size = 200 * 1024

@@ -68,8 +68,8 @@ from automation_tools.tools._flac_dsp import (
 # bytes really are FLAC, but the audio lost everything the MP3 threw away
 # years ago. It is bigger than the MP3 and sounds exactly the same.
 #
-# Pure header/spectral analysis lives in ``tools._flac_dsp`` and is re-exported
-# here so callers and tests keep the exact v1.x module API.
+# Pure header parsing and spectral analysis live in ``tools._flac_dsp`` and are
+# re-exported here so callers can import the full API from this module alone.
 
 DEFAULT_EXCLUDES = list(fs.DEFAULT_EXCLUDES)
 

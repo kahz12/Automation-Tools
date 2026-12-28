@@ -1,4 +1,4 @@
-"""Regression tests for Phase 1 foundations, --json safety, and critical hotfixes."""
+"""Tests for core foundations (fs, result, registry, net, cancel), --json dispatch, and tool safety guarantees."""
 from __future__ import annotations
 
 import json
@@ -183,7 +183,7 @@ def test_json_mode_never_hangs_on_secret_prompt(capsys, tmp_path):
     assert "Cannot prompt for a secret" in payload["output"]
 
 
-# ── Critical Tool Hotfixes ───────────────────────────────────────────────────
+# ── Tool safety, integrity, and edge cases ───────────────────────────────────
 def test_env_manager_blocks_multiline_secret_leak_export_self_clobber_and_scans_prod(tmp_path):
     env = tmp_path / ".env"
     env.write_text(

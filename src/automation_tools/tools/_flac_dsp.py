@@ -1,8 +1,8 @@
-"""Pure-Python FLAC header parsing and spectral/verdict analysis helpers.
+"""Pure-Python FLAC header parsing, spectral wall detection, and verdict logic.
 
-Split out from ``tools/flac_check.py`` so header decoding, spectral wall
-detection, high-res deficit calculation, and verdict rules live in a focused
-dependency-free module without ffmpeg subprocess or Rich UI concerns.
+Contains the dependency-free STREAMINFO decoder, frequency-band analysis,
+high-resolution deficit check, and verdict rules so audio heuristics stay
+decoupled from ffmpeg subprocess execution and Rich terminal rendering.
 """
 from __future__ import annotations
 

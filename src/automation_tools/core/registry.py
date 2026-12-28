@@ -1,9 +1,8 @@
-"""Single source of truth for all 27 tools in Automation-Tools.
+"""Single source of truth for every tool shipped in Automation-Tools.
 
-Replaces the four separate catalogues previously scattered across ``dispatch.py``,
-``menu.py``, ``tui.py``, and ``cli/screens/__init__.py``. Links every CLI slug
-to its menu category, display label, TUI screen class, bilingual search
-keywords, and optional pip extra.
+Links each CLI slug to its menu category, display label, TUI screen class,
+bilingual search keywords, and optional dependency extra so ``dispatch.py``,
+``menu.py``, ``tui.py``, and ``cli/screens`` all read from one definition.
 """
 from __future__ import annotations
 

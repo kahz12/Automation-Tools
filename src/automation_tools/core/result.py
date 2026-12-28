@@ -1,10 +1,10 @@
 """Structured execution results shared between tools, JSON CLI mode, and pipelines.
 
-A tool can return a ``ToolResult`` (or record one via ``record_result`` while
-keeping its existing ``bool`` return type for backwards compatibility).
-``ToolResult`` is truthy when ``ok`` is True and carries structured ``data``,
-``files``, ``text`` and ``warnings`` that ``atools --json`` and future
-pipelines consume without scraping formatted console prose.
+Tools may return a ``ToolResult`` directly or publish one through
+``record_result`` alongside a plain boolean return value. ``ToolResult`` is
+truthy when ``ok`` is True and carries structured ``data``, ``files``, ``text``
+and ``warnings`` so ``atools --json`` and ``core.pipeline`` can consume outputs
+directly without parsing formatted console text.
 """
 from __future__ import annotations
 

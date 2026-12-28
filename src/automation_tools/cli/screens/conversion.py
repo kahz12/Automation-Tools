@@ -12,7 +12,7 @@ from textual.widgets import Input, Label, RadioButton, RadioSet, Static, Switch
 from automation_tools.cli.screens.base import ToolScreen
 
 
-# ── 4. Image / PDF Converter ───────────────────────────────────────────────
+# ── Image / PDF Converter ──────────────────────────────────────────────────
 class ConverterScreen(ToolScreen):
     TOOL_TITLE = "🖼️   Image Converter"
     TOOL_DESC = "Convert images between formats or render PDF pages to images"
@@ -209,7 +209,7 @@ class ImageProcessorScreen(ToolScreen):
         await self._run_tool(image_processor.run_batch_image_processor, **kwargs)
 
 
-# ── 5. Convert to PDF ──────────────────────────────────────────────────────
+# ── Convert to PDF ─────────────────────────────────────────────────────────
 class PdfConverterScreen(ToolScreen):
     TOOL_TITLE = "📄  Convert to PDF"
     TOOL_DESC = "Convert a document, bundle images, or merge several files into one PDF"
@@ -313,7 +313,7 @@ class PdfConverterScreen(ToolScreen):
         )
 
 
-# ── 14. PDF Toolkit ────────────────────────────────────────────────────────
+# ── PDF Toolkit ────────────────────────────────────────────────────────────
 class PdfToolkitScreen(ToolScreen):
     TOOL_TITLE = "📑  PDF Toolkit"
     TOOL_DESC = "Merge, split, extract, rotate, encrypt or decrypt PDF files"

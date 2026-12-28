@@ -1,10 +1,9 @@
-"""Expanded accent-free Spanish and English wordlists for memorable passphrases.
+"""Accent-free Spanish and English wordlists for memorable passphrases.
 
 Kept in an underscore-prefixed helper module so ``atools --list`` does not
 expose it as a runnable tool and ``password_generator.py`` stays focused on
-generation and strength evaluation. Each dictionary holds 1,024+ distinct
-common words (~10+ bits of entropy per word), strictly growing the original
-Spanish vocabulary without removing any previously included word.
+generation and entropy calculation. Each dictionary holds 1,024+ distinct
+common words (~10+ bits of entropy per word).
 """
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ from typing import Tuple
 
 # 1,024+ distinct accent-free Spanish words (>= 10 bits/word).
 SPANISH_WORDS: Tuple[str, ...] = tuple(dict.fromkeys([
-    # Original 364 words preserved intact
     "aceite", "acero", "agua", "aguila", "aire", "alfa", "alma", "alto",
     "ambar", "amor", "angel", "anillo", "arbol", "arco", "arena", "arma",
     "astro", "atlas", "aurora", "avion", "azul", "bahia", "baile", "banco",

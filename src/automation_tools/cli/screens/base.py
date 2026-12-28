@@ -1,8 +1,9 @@
 """Shared chrome for every tool screen: base form layout and AI provider mixin.
 
-Stylesheets live in ``cli/screens/styles.py`` and execution / confirmation
-widgets live in ``cli/screens/execution.py``. Both are re-exported here so all
-existing imports and test monkeypatches against ``screens.base`` stay intact.
+Stylesheets live in ``cli/screens/styles.py``, live execution and confirm
+dialogs in ``cli/screens/execution.py``, file browsing in ``picker.py``, and
+preset management in ``preset_modal.py``. All shared primitives are re-exported
+here so screen modules and callers share one stable import surface.
 """
 from __future__ import annotations
 

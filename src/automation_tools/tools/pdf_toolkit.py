@@ -256,10 +256,17 @@ def run_pdf_encrypt(input_path: str, password: str, output_path: Optional[str] =
 
     writer = PdfWriter()
     writer.append(reader)
-    # AES-256 only, with no fallback to pypdf's weaker default cipher: pypdf>=4
-    # with the cryptography package (a required dependency) always supports
-    # AES, so a failure here is a real error, never a reason to encrypt weakly.
-    writer.encrypt(user_password=password, algorithm="AES-256")
+    # AES-256 only, with no fallback to pypdf's weaker default cipher: if
+    # cryptography is not installed (e.g. `[pdf]` without `[crypto]`), report a
+    # clear dependency hint instead of letting pypdf.errors.DependencyError crash.
+    try:
+        writer.encrypt(user_password=password, algorithm="AES-256")
+    except Exception as e:
+        if "cryptography" in str(e).lower():
+            print_error(missing_extra_message("crypto", "cryptography"))
+        else:
+            print_error(f"Could not encrypt PDF: {e}")
+        return False
     if _write(writer, out):
         print_success(f"Encrypted → '{out}'")
         print_warning("Keep the password safe — there is no way to recover it.")
@@ -284,7 +291,15 @@ def run_pdf_decrypt(input_path: str, password: str, output_path: Optional[str] =
     if not reader.is_encrypted:
         print_warning("This PDF is not encrypted — nothing to do.")
         return False
-    if not reader.decrypt(password or ""):
+    try:
+        unlocked = bool(reader.decrypt(password or ""))
+    except Exception as e:
+        if "cryptography" in str(e).lower():
+            print_error(missing_extra_message("crypto", "cryptography"))
+        else:
+            print_error(f"Could not decrypt PDF: {e}")
+        return False
+    if not unlocked:
         print_error("Wrong password — could not unlock the PDF.")
         return False
 

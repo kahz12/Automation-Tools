@@ -80,7 +80,9 @@ def find_duplicates(
         except OSError as e:
             print_error(f"Error reading {filepath}: {e}")
 
-    # Stage 2: head+tail pre-hash for files > 128 KiB that share a byte size.
+    # Pre-hash only the first and last 64 KiB of larger size-matched files so
+    # files with identical byte counts but distinct content are eliminated
+    # before reading them in full.
     to_full_hash: List[str] = []
     for size, same_size in candidates.items():
         if len(same_size) < 2:
@@ -101,7 +103,8 @@ def find_duplicates(
             if len(group) >= 2:
                 to_full_hash.extend(group)
 
-    # Stage 3: full streaming hash (optionally concurrent across workers).
+    # Compute full streaming digests only for candidates that survived size and
+    # boundary-sample grouping.
     def _hash_one(fp: str) -> Tuple[str, Optional[str]]:
         return fp, hash_file(fp)
 

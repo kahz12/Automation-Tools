@@ -13,7 +13,7 @@ from automation_tools.ai.base import Capability
 from automation_tools.cli.screens.base import ProviderFieldMixin, ToolScreen
 
 
-# ── 3. AI Summarizer ───────────────────────────────────────────────────────
+# ── AI Summarizer ──────────────────────────────────────────────────────────
 class SummarizerScreen(ProviderFieldMixin, ToolScreen):
     TOOL_TITLE = "📝  Document Summarizer"
     TOOL_DESC = "Generate an executive summary of PDF or TXT files with AI"
@@ -57,7 +57,7 @@ class SummarizerScreen(ProviderFieldMixin, ToolScreen):
                              provider=provider_name, model=self._model_value())
 
 
-# ── 6. File Translator ─────────────────────────────────────────────────────
+# ── File Translator ────────────────────────────────────────────────────────
 class TranslatorScreen(ProviderFieldMixin, ToolScreen):
     TOOL_TITLE = "🌐  File Translator"
     TOOL_DESC = "Translate text, subtitles, or code files with AI"
@@ -131,7 +131,7 @@ class TranslatorScreen(ProviderFieldMixin, ToolScreen):
                              provider=provider_name, model=self._model_value())
 
 
-# ── 9. README Generator ────────────────────────────────────────────────────
+# ── README Generator ───────────────────────────────────────────────────────
 class ReadmeScreen(ProviderFieldMixin, ToolScreen):
     TOOL_TITLE = "📘  README Generator"
     TOOL_DESC = "Analyze a project and draft its README using AI"
@@ -166,7 +166,7 @@ class ReadmeScreen(ProviderFieldMixin, ToolScreen):
                              provider=provider_name, model=self._model_value(), **kwargs)
 
 
-# ── 19. Image OCR ──────────────────────────────────────────────────────────
+# ── Image OCR ──────────────────────────────────────────────────────────────
 class OcrScreen(ProviderFieldMixin, ToolScreen):
     TOOL_TITLE = "🔡  Image OCR"
     TOOL_DESC = "Extract text from images or scans with AI vision"
@@ -211,7 +211,7 @@ class OcrScreen(ProviderFieldMixin, ToolScreen):
         )
 
 
-# ── 21. A/V Transcriber ────────────────────────────────────────────────────
+# ── A/V Transcriber ────────────────────────────────────────────────────────
 class TranscriberScreen(ProviderFieldMixin, ToolScreen):
     TOOL_TITLE = "🎤  A/V Transcriber"
     TOOL_DESC = "Transcribe audio and video files using AI"

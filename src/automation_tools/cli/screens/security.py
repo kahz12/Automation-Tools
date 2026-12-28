@@ -10,7 +10,7 @@ from textual.widgets import Input, Label, RadioButton, RadioSet, Static, Switch
 from automation_tools.cli.screens.base import ToolScreen
 
 
-# ── 10. Metadata Extractor ─────────────────────────────────────────────────
+# ── Metadata Extractor ─────────────────────────────────────────────────────
 class MetadataScreen(ToolScreen):
     TOOL_TITLE = "🔎  Metadata Extractor"
     TOOL_DESC = "Reveal EXIF data from images and PDF information"
@@ -50,7 +50,7 @@ class MetadataScreen(ToolScreen):
                              filepath=filepath, export_path=export_path, clean_exif=clean)
 
 
-# ── 12. Password Manager ───────────────────────────────────────────────────
+# ── Password Manager ───────────────────────────────────────────────────────
 class PasswordScreen(ToolScreen):
     TOOL_TITLE = "🔐  Password Manager"
     TOOL_DESC = "Generate passwords, passphrases, and evaluate strength"
@@ -204,6 +204,7 @@ class PasswordScreen(ToolScreen):
             )
 
 
+# ── Encryption Vault ───────────────────────────────────────────────────────
 class VaultScreen(ToolScreen):
     TOOL_TITLE = "🔒  Encryption Vault"
     TOOL_DESC = "Encrypt or decrypt files and folders with a password (AES-256)"
@@ -309,7 +310,7 @@ class VaultScreen(ToolScreen):
         )
 
 
-# ── 20. Integrity Checker ──────────────────────────────────────────────────
+# ── Integrity Checker ──────────────────────────────────────────────────────
 class IntegrityScreen(ToolScreen):
     TOOL_TITLE = "🧾  Integrity Checker"
     TOOL_DESC = "Create a checksum manifest of a folder and verify it later"
@@ -395,7 +396,7 @@ class IntegrityScreen(ToolScreen):
             )
 
 
-# ── 23. Dotenv & Config Manager ──────────────────────────────────────────────
+# ── Dotenv & Config Manager ────────────────────────────────────────────────
 class EnvManagerScreen(ToolScreen):
     TOOL_TITLE = "⚙️  Dotenv Manager"
     TOOL_DESC = "Manage, scan, and validate your .env files"
@@ -453,7 +454,7 @@ class EnvManagerScreen(ToolScreen):
         )
 
 
-# ── 25. File Type Verifier ──────────────────────────────────────────────────
+# ── File Type Verifier ─────────────────────────────────────────────────────
 class FileTypeScreen(ToolScreen):
     TOOL_TITLE = "🔬  File Type Check"
     TOOL_DESC = "Check that files really are what their extension claims"
@@ -504,7 +505,7 @@ class FileTypeScreen(ToolScreen):
         )
 
 
-# ── 26. FLAC Authenticity ────────────────────────────────────────────────────
+# ── FLAC Authenticity ──────────────────────────────────────────────────────
 class FlacCheckScreen(ToolScreen):
     TOOL_TITLE = "🎼  FLAC Authenticity"
     TOOL_DESC = "Check whether .flac files really hold lossless audio"

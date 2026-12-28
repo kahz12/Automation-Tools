@@ -11,7 +11,7 @@ from textual.widgets import Input, Label, RadioButton, RadioSet, Static, Switch
 from automation_tools.cli.screens.base import ToolScreen
 
 
-# ── 1. Massive Renamer ─────────────────────────────────────────────────────
+# ── Massive Renamer ────────────────────────────────────────────────────────
 class RenamerScreen(ToolScreen):
     TOOL_TITLE = "✂️   Massive Renamer"
     TOOL_DESC = "Rename batches of files using patterns, dates, or text replacement"
@@ -110,7 +110,7 @@ class RenamerScreen(ToolScreen):
         )
 
 
-# ── 11. Downloads Organizer ────────────────────────────────────────────────
+# ── Downloads Organizer ────────────────────────────────────────────────────
 class OrganizerScreen(ToolScreen):
     TOOL_TITLE = "📦  Organize Downloads"
     TOOL_DESC = "Move files in Downloads into subfolders by type"
@@ -160,7 +160,7 @@ class OrganizerScreen(ToolScreen):
             await self._run_tool(organizer.run_download_organizer, collision_policy=policy)
 
 
-# ── 7. Duplicate Detector ──────────────────────────────────────────────────
+# ── Duplicate Detector ─────────────────────────────────────────────────────
 class DuplicatesScreen(ToolScreen):
     TOOL_TITLE = "🧬  Duplicate Detector"
     TOOL_DESC = "Find identical files by content (MD5 hash)"
@@ -205,7 +205,7 @@ class DuplicatesScreen(ToolScreen):
                              excludes=excludes, export_path=export_path)
 
 
-# ── 24. Similar Photo Finder ────────────────────────────────────────────────
+# ── Similar Photo Finder ───────────────────────────────────────────────────
 class SimilarImagesScreen(ToolScreen):
     TOOL_TITLE = "👯  Similar Photos"
     TOOL_DESC = "Find photos that look the same even when the files differ"
@@ -263,7 +263,7 @@ class SimilarImagesScreen(ToolScreen):
         )
 
 
-# ── 13. Space Cleaner ──────────────────────────────────────────────────────
+# ── Space Cleaner ──────────────────────────────────────────────────────────
 class CleanerScreen(ToolScreen):
     TOOL_TITLE = "🧹  Space Cleaner"
     TOOL_DESC = "Detect cache, large, and old files (dry-run by default)"
@@ -356,7 +356,7 @@ class CleanerScreen(ToolScreen):
         )
 
 
-# ── 18. Archiver ───────────────────────────────────────────────────────────
+# ── Archiver ───────────────────────────────────────────────────────────────
 class ArchiverScreen(ToolScreen):
     TOOL_TITLE = "💾  Archiver"
     TOOL_DESC = "Bundle files into a zip/tar backup, list it, or extract it"
@@ -468,7 +468,7 @@ class ArchiverScreen(ToolScreen):
             )
 
 
-# ── 22. Log Analyzer ─────────────────────────────────────────────────────────
+# ── Log Analyzer ───────────────────────────────────────────────────────────
 class LogAnalyzerScreen(ToolScreen):
     TOOL_TITLE = "🔍  Log Analyzer"
     TOOL_DESC = "Scan log files for errors, exceptions or specific patterns"

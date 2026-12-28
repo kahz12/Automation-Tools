@@ -12,7 +12,7 @@ from automation_tools.cli.screens.base import ToolScreen
 from contextlib import suppress
 
 
-# ── 2. Price Monitor ───────────────────────────────────────────────────────
+# ── Price Monitor ──────────────────────────────────────────────────────────
 class MonitorScreen(ToolScreen):
     TOOL_TITLE = "💰  Price Monitor"
     TOOL_DESC = "Track prices on MercadoLibre and Amazon"
@@ -76,7 +76,7 @@ class MonitorScreen(ToolScreen):
             await self._run_tool(monitor.run_price_monitor_job)
 
 
-# ── 8. YouTube Downloader ──────────────────────────────────────────────────
+# ── YouTube Downloader ─────────────────────────────────────────────────────
 class YoutubeScreen(ToolScreen):
     TOOL_TITLE = "📺  YouTube Downloader"
     TOOL_DESC = "Download videos and audio in maximum quality"
@@ -182,7 +182,7 @@ class InstagramScreen(ToolScreen):
                              output_dir=self._pval(self.query_one("#out-dir", Input)) or None)
 
 
-# ── 15. Web Clipper ────────────────────────────────────────────────────────
+# ── Web Clipper ────────────────────────────────────────────────────────────
 class WebClipperScreen(ToolScreen):
     TOOL_TITLE = "📰  Web Clipper"
     TOOL_DESC = "Save a web page's main article as clean Markdown or text"

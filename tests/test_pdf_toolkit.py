@@ -42,3 +42,16 @@ def test_merge(tmp_path, make_pdf):
     pt.run_pdf_merge(f"{a},{b}", str(out))
     assert out.exists()
     assert len(PdfReader(str(out)).pages) == 5
+
+
+def test_encrypt_reports_missing_cryptography_cleanly(tmp_path, make_pdf, monkeypatch, capsys):
+    src = make_pdf(tmp_path / "doc.pdf", pages=1)
+    out = tmp_path / "enc.pdf"
+
+    def boom(self, *args, **kwargs):
+        raise RuntimeError("cryptography>=3.1 is required for AES algorithm")
+
+    monkeypatch.setattr(pt.PdfWriter, "encrypt", boom)
+    assert pt.run_pdf_encrypt(src, "secret", output_path=str(out)) is False
+    assert "automation-tools[crypto]" in capsys.readouterr().out
+    assert not out.exists()

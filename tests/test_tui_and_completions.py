@@ -1,5 +1,5 @@
-"""Phase 3 tests: TUI fuzzy search, PathPickerModal, strict validation, completions,
-deep-linking, CLI/TUI parity gaps, and comprehensive AI text tool coverage."""
+"""Tests for TUI fuzzy search, PathPickerModal, form validation, shell completions,
+deep-linking, CLI/TUI parity, and AI text tools."""
 from __future__ import annotations
 
 import asyncio
@@ -457,7 +457,7 @@ def test_vault_screen_uses_at_vault_password_env(monkeypatch):
     assert overridden["password"] == "Typed-Strong-Pass!9"
 
 
-# ── Extended AI text tool coverage: summarizer, translator, readme_generator ─
+# ── AI text tools: summarizer, translator, readme_generator ──────────────────
 def test_summarizer_error_paths_and_cli(tmp_path, monkeypatch):
     assert summarizer.run_summarizer(str(tmp_path / "missing.txt")) is False
 

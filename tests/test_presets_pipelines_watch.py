@@ -1,4 +1,4 @@
-"""Phase 4 tests: shared JSON/TOML presets (CLI + TUI), pipelines, and pure-Python watch mode."""
+"""Tests for shared JSON/TOML presets (CLI + TUI), multi-step pipelines, and debounced directory watching."""
 from __future__ import annotations
 
 import asyncio
@@ -130,7 +130,7 @@ def test_tui_preset_modal_saves_loads_deletes_and_skips_secrets(tmp_path, monkey
     store = str(tmp_path / "tui_presets.json")
     monkeypatch.setattr(presets, "PRESETS_FILE", store)
 
-    # 1. VaultScreen must NEVER persist passwords into saved presets.
+    # VaultScreen must never persist passwords into saved presets.
     async def check_vault_redacts():
         screen = VaultScreen()
         app = _ScreenHarness(screen)
@@ -146,7 +146,7 @@ def test_tui_preset_modal_saves_loads_deletes_and_skips_secrets(tmp_path, monkey
     assert "password" not in vault_fields
     assert "password2" not in vault_fields
 
-    # 2. Save a RenamerScreen preset via Ctrl+P, then load it into a fresh screen & delete it.
+    # Save a RenamerScreen preset via Ctrl+B, load it into a fresh screen, then delete it.
     async def save_and_load():
         screen1 = RenamerScreen()
         app1 = _ScreenHarness(screen1)
@@ -353,7 +353,7 @@ def test_watch_cli_tool_preset_pipeline_and_cancel(tmp_path, capsys):
     sample = inbox / "doc.txt"
     sample.write_text("hello watch", encoding="utf-8")
 
-    # 1. CLI `atools --json watch --existing --once --tool file_type`
+    # CLI watch invocation with JSON output and single-event cap.
     with pytest.raises(SystemExit) as exc:
         dispatch.main([
             "--json", "watch", str(inbox),
@@ -365,7 +365,7 @@ def test_watch_cli_tool_preset_pipeline_and_cancel(tmp_path, capsys):
     assert payload["ok"] is True
     assert payload["data"]["events"] == 1
 
-    # 2. Watch triggering a saved preset
+    # Watch dispatching a saved preset.
     pfile = str(tmp_path / "watch_presets.json")
     presets.save_preset(
         presets.Preset(name="check-type", tool="file_type", args=["{path}"]),
@@ -383,7 +383,7 @@ def test_watch_cli_tool_preset_pipeline_and_cancel(tmp_path, capsys):
     assert res_preset.ok is True
     assert res_preset.data["events"] == 1
 
-    # 3. Watch triggering a pipeline file
+    # Watch dispatching a declarative pipeline file.
     pipe_json = tmp_path / "pipe.json"
     pipe_json.write_text(
         json.dumps({"name": "watch-pipe", "steps": [{"tool": "file_type", "args": ["{input}"]}]}),
@@ -400,20 +400,20 @@ def test_watch_cli_tool_preset_pipeline_and_cancel(tmp_path, capsys):
     assert res_pipe.ok is True
     assert res_pipe.data["events"] == 1
 
-    # 4. Watch respects cancellation immediately
+    # Watch exits promptly when cooperative cancellation is already set.
     ev = threading.Event()
     ev.set()
     with cancel.scope(ev), pytest.raises(cancel.Cancelled):
         watch.run_watch(str(inbox), poll_interval=5.0, debounce=0.1)
 
-    # 5. Missing directory returns failure cleanly
+    # Missing watch directory returns a clean failure result.
     bad = watch.run_watch(str(tmp_path / "no_such_dir"))
     assert bad.ok is False
 
 
-# ── Completions include preset, pipeline, watch ──────────────────────────────
+# ── Completions include workflow subcommands ─────────────────────────────────
 @pytest.mark.parametrize("shell", ["bash", "zsh", "fish"])
-def test_completions_include_phase4_subcommands(shell):
+def test_completions_include_workflow_subcommands(shell):
     script = completions.generate_completion(shell)
     for cmd in ("preset", "pipeline", "watch"):
         assert cmd in script
