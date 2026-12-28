@@ -254,4 +254,70 @@ ConfirmModal Button {
 }
 """
 
-__all__ = ["_CSS", "_EXEC_CSS", "_MODAL_CSS"]
+# ── Path picker modal CSS ──────────────────────────────────────────────────
+_PICKER_CSS = """
+PathPickerModal {
+    align: center middle;
+}
+#picker-dialog {
+    background: #0d0d1a;
+    border: heavy #7c3aed;
+    padding: 1 2;
+    width: 82%;
+    max-width: 96;
+    height: 80%;
+    max-height: 36;
+}
+#picker-title {
+    color: #22d3ee;
+    text-style: bold;
+    margin: 0 0 1 0;
+    height: 1;
+}
+#picker-current {
+    color: #94a3b8;
+    margin: 0 0 1 0;
+    height: 1;
+}
+#picker-tree {
+    background: #050508;
+    border: tall #475569;
+    color: #e2e8f0;
+    height: 1fr;
+    margin: 0 0 1 0;
+}
+#picker-tree:focus {
+    border: tall #22d3ee;
+}
+#picker-row {
+    height: auto;
+    align: center middle;
+}
+PathPickerModal Button {
+    margin: 0 1;
+    min-width: 16;
+}
+#pick-select-btn {
+    background: #7c3aed;
+    color: #ffffff;
+    border: heavy #a78bfa;
+    text-style: bold;
+}
+#pick-select-btn:hover {
+    background: #22d3ee;
+    color: #080810;
+    border: heavy #22d3ee;
+}
+#pick-up-btn {
+    background: #0d0d1a;
+    color: #22d3ee;
+    border: heavy #374151;
+}
+#pick-cancel-btn {
+    background: #0d0d1a;
+    color: #ef4444;
+    border: heavy #374151;
+}
+"""
+
+__all__ = ["_CSS", "_EXEC_CSS", "_MODAL_CSS", "_PICKER_CSS"]

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from textual.css.query import QueryError
 from datetime import datetime
-from typing import Callable, Optional, cast
+import difflib
+import re
+from typing import Callable, Iterable, Optional, cast
 
 from rich.text import Text
 
@@ -59,6 +61,112 @@ class SearchInput(Input):
         cast(AutomationApp, self.app).focus_first_card()
 
 
+# ── Fuzzy search helper ─────────────────────────────────────────────────────
+_WORD_SPLIT_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _subsequence_score(token: str, candidate: str) -> Optional[float]:
+    """Returns a compactness score in (0, 1] when `token` is an ordered subsequence of `candidate`."""
+    if len(token) < 3 or len(token) > len(candidate):
+        return None
+    idx = 0
+    first = -1
+    last = -1
+    for pos, ch in enumerate(candidate):
+        if ch == token[idx]:
+            if first < 0:
+                first = pos
+            last = pos
+            idx += 1
+            if idx == len(token):
+                break
+    if idx != len(token):
+        return None
+    span = last - first + 1
+    density = len(token) / span
+    # Require reasonable compactness so random letters spread across a long
+    # sentence do not match unrelated tools.
+    if density < 0.45:
+        return None
+    return 0.5 + 0.3 * density
+
+
+def _token_score(token: str, candidates: Iterable[str]) -> Optional[float]:
+    """Scores one search token against candidate fields (exact, subsequence, or typo)."""
+    best: Optional[float] = None
+    for raw in candidates:
+        cand = raw.lower().strip()
+        if not cand:
+            continue
+        score: Optional[float] = None
+        if token == cand:
+            score = 1.0
+        elif cand.startswith(token):
+            score = 0.95
+        elif token in cand:
+            score = 0.85
+        else:
+            sub = _subsequence_score(token, cand)
+            if sub is not None:
+                score = sub
+            elif len(token) >= 4:
+                for word in _WORD_SPLIT_RE.split(cand):
+                    if len(word) < 3:
+                        continue
+                    ratio = difflib.SequenceMatcher(None, token, word).ratio()
+                    if ratio >= 0.74:
+                        score = max(score or 0.0, 0.4 + 0.35 * ratio)
+        if score is not None and (best is None or score > best):
+            best = score
+    return best
+
+
+def fuzzy_match_score(
+    query: str,
+    candidates: Iterable[str],
+    *,
+    extra: Optional[str] = None,
+    available: bool = True,
+) -> Optional[float]:
+    """Fuzzy matcher supporting multi-word tokens, slugs, typos, and extra filters.
+
+    Special tokens:
+      - ``extra:<name>`` matches tools belonging to that optional extra.
+      - ``missing`` matches tools whose optional extra is not installed.
+      - ``installed`` / ``ready`` matches tools currently runnable.
+    """
+    tokens = [t for t in query.strip().lower().split() if t]
+    if not tokens:
+        return 1.0
+
+    cand_list = [c for c in candidates if c]
+    total = 0.0
+    for token in tokens:
+        if token.startswith("extra:"):
+            wanted = token.split(":", 1)[1].strip()
+            if wanted and (extra or "").lower() != wanted:
+                return None
+            total += 1.0
+            continue
+        if token in ("missing", "faltante"):
+            if available:
+                return None
+            total += 1.0
+            continue
+        if token in ("installed", "ready", "instalado"):
+            if not available:
+                return None
+            total += 1.0
+            continue
+
+        score = _token_score(token, cand_list)
+        if score is None:
+            return None
+        total += score
+
+    return total / len(tokens)
+
+
 # ── Tool card: a focusable, clickable tile in the grid ──────────────────────
 class ToolCard(Static):
     """One launchable tool. Click or press Enter to open its screen."""
@@ -70,6 +178,9 @@ class ToolCard(Static):
         self.raw_label = raw_label
         self.tool_name = name
         self.tool_desc = " ".join(desc.split())  # collapse the 2-line blurb
+        spec = get_tool(raw_label)
+        if spec is not None and not spec.is_available():
+            self.add_class("extra-missing")
 
     def on_focus(self) -> None:
         """Shows this tool's description in the detail line."""
@@ -184,6 +295,14 @@ ToolCard:focus {
     color: #22d3ee;
     text-style: bold;
 }
+ToolCard.extra-missing {
+    border: dashed #78350f;
+    color: #64748b;
+}
+ToolCard.extra-missing:focus {
+    border: heavy #f59e0b;
+    color: #fbbf24;
+}
 
 #empty {
     width: 1fr;
@@ -218,11 +337,13 @@ Footer {
         return True
 
     def __init__(self, menu_entries: list, history: list,
-                 record_use: Optional[Callable] = None) -> None:
+                 record_use: Optional[Callable] = None,
+                 initial_tool: Optional[str] = None) -> None:
         super().__init__()
         self._menu_entries = menu_entries
         self._history = history
         self._record_use = record_use or (lambda _: None)
+        self._initial_tool = initial_tool
         # raw label → (icon, name, desc), keyed by the stripped label.
         self._info = {k.strip(): v for k, v in TOOL_INFO.items()}
 
@@ -263,6 +384,8 @@ Footer {
     def _post_mount(self) -> None:
         self._relayout()
         self.focus_first_card()
+        if self._initial_tool:
+            self.launch_tool(self._initial_tool)
 
     def on_resize(self, event: events.Resize) -> None:
         # event.size, not self.size: this handler runs before Textual's own,
@@ -368,22 +491,31 @@ Footer {
     # ── search ────────────────────────────────────────────────────────────
     @on(Input.Changed, "#search")
     def _filter(self, event: Input.Changed) -> None:
-        query = event.value.strip().lower()
+        query = event.value.strip()
         any_match = False
+        best_card: Optional[ToolCard] = None
+        best_score = -1.0
         for block in self.query(".cat-block"):
             block_match = False
             for card in block.query(ToolCard):
                 spec = get_tool(card.raw_label)
-                extra_terms = (
-                    (spec.slug, *spec.keywords) if spec else ()
+                candidates = [card.tool_name, card.tool_desc]
+                extra: Optional[str] = None
+                available = True
+                if spec is not None:
+                    candidates.extend((spec.slug, spec.category, *spec.keywords))
+                    if spec.extra:
+                        candidates.append(spec.extra)
+                    extra = spec.extra
+                    available = spec.is_available()
+                score = fuzzy_match_score(
+                    query, candidates, extra=extra, available=available,
                 )
-                match = (
-                    True if not query
-                    else query in card.tool_name.lower()
-                    or query in card.tool_desc.lower()
-                    or any(query in term.lower() for term in extra_terms)
-                )
+                match = score is not None
                 card.display = match
+                if match and score is not None and score > best_score:
+                    best_score = score
+                    best_card = card
                 block_match = block_match or match
             block.display = block_match
             any_match = any_match or block_match
@@ -392,16 +524,29 @@ Footer {
 
         focused = self.focused
         if isinstance(focused, ToolCard) and not focused.display:
-            self.focus_first_card()
+            if best_card is not None:
+                best_card.focus()
+                best_card.scroll_visible()
+            else:
+                self.focus_first_card()
 
     # ── launching ──────────────────────────────────────────────────────────
+    def launch_tool(self, identifier: str) -> bool:
+        """Opens a tool screen by slug, label, title, or screen name (deep-link)."""
+        from automation_tools.cli.screens import SCREEN_MAP
+
+        spec = get_tool(identifier)
+        raw_label = spec.raw_label if spec is not None else identifier
+        screen_cls = SCREEN_MAP.get(raw_label)
+        if screen_cls is None:
+            return False
+        self._record_use(raw_label)
+        self.push_screen(screen_cls())
+        return True
+
     def launch_card(self, card: ToolCard) -> None:
         """Opens the tool's screen and records it in the history."""
-        from automation_tools.cli.screens import SCREEN_MAP
-        screen_cls = SCREEN_MAP.get(card.raw_label)
-        if screen_cls:
-            self._record_use(card.raw_label)
-            self.push_screen(screen_cls())
+        self.launch_tool(card.raw_label)
 
     # ── actions ──────────────────────────────────────────────────────────
     def action_focus_search(self) -> None:

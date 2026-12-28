@@ -25,7 +25,10 @@ from automation_tools.core.result import capture_result
 # forwards the rest of the command line to the tool's own parser, so every flag
 # and help text stays defined in one place: the tool itself.
 
-USAGE = "atools <tool> [options]    ·    atools --list    ·    atools <tool> --help"
+USAGE = (
+    "atools <tool> [options]    ·    atools --list    ·    "
+    "atools completions [bash|zsh|fish]    ·    atools <tool> --help"
+)
 
 # Option flags whose next token is a literal value (so `--old-text --json` keeps
 # `"--json"` as the option value instead of switching the dispatcher to JSON mode).
@@ -36,6 +39,8 @@ _VALUE_TAKING_OPTIONS = frozenset({
     "--key", "--api-key", "--clave",
     "--provider", "--proveedor",
     "--model", "--modelo",
+    "--base-url", "--url-base",
+    "--workers", "--hilos", "--trabajadores",
     "--pattern", "--patron", "--patrón",
     "--old-text", "--texto-antiguo",
     "--new-text", "--texto-nuevo",
@@ -184,6 +189,36 @@ def main(argv: Optional[List[str]] = None) -> None:
         raise SystemExit(0)
 
     name, rest = args[0], args[1:]
+    if name in ("completions", "completion"):
+        from automation_tools.cli.completions import SUPPORTED_SHELLS, generate_completion
+
+        if not rest or rest[0] in ("-h", "--help"):
+            hint = (
+                "Usage: atools completions <bash|zsh|fish>\n"
+                "  bash: eval \"$(atools completions bash)\"\n"
+                "  zsh:  eval \"$(atools completions zsh)\"\n"
+                "  fish: atools completions fish | source"
+            )
+            if json_mode:
+                _print_json({"ok": True, "exit_code": 0, "shells": list(SUPPORTED_SHELLS), "output": hint}, 0)
+            console.print(hint)
+            raise SystemExit(0)
+
+        shell = rest[0]
+        try:
+            script = generate_completion(shell)
+        except ValueError as exc:
+            if json_mode:
+                _print_json({"tool": "completions", "ok": False, "exit_code": 2,
+                             "output": "", "error": str(exc)}, 2)
+            print_error(str(exc))
+            raise SystemExit(2) from None
+        if json_mode:
+            _print_json({"tool": "completions", "ok": True, "exit_code": 0,
+                         "shell": shell.lower(), "script": script, "output": script}, 0)
+        sys.stdout.write(script)
+        raise SystemExit(0)
+
     if name not in available_tools():
         if json_mode:
             close = difflib.get_close_matches(name, available_tools(), n=3)

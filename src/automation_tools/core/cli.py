@@ -109,6 +109,8 @@ _OPTION_ALIASES: dict[str, tuple[str, ...]] = {
     "--undo": ("--deshacer",),
     "--base-url": ("--url-base",),
     "--workers": ("--hilos", "--trabajadores"),
+    "--config": ("--configuracion", "--configuración"),
+    "--preview": ("--vista-previa", "--previsualizar"),
 }
 
 

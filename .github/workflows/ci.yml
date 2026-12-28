@@ -107,7 +107,7 @@ jobs:
         run: python -m ruff check src/ tests/
 
       - name: Coverage
-        run: python -m pytest -q --cov=automation_tools --cov-report=term-missing --cov-fail-under=65
+        run: python -m pytest -q --cov=automation_tools --cov-report=term-missing --cov-fail-under=75
 
       - name: Types (all package modules)
         run: python -m mypy src/

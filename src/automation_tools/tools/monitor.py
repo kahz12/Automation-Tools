@@ -1,6 +1,8 @@
 from contextlib import contextmanager
 from datetime import datetime
 import html
+import json
+import os
 import random
 import re
 import sqlite3
@@ -12,7 +14,12 @@ from rich.markup import escape
 
 from automation_tools.core import cancel, net
 from automation_tools.core.cli import ArgumentParser, int_range, run_cli
-from automation_tools.core.config import load_json_config, state_path
+from automation_tools.core.config import (
+    config_search_paths,
+    find_config_file,
+    load_json_config,
+    state_path,
+)
 from automation_tools.core.logger import console, get_logger, print_error, print_success, print_warning
 from automation_tools.core.registry import missing_extra_message
 from automation_tools.core.result import ToolResult, record_result
@@ -626,7 +633,58 @@ def check_price(product: Dict[str, Any], settings: Dict[str, Any]) -> None:
         logger.error(f"{nombre}: {e}")
 
 
-def run_price_monitor_job() -> bool:
+def _load_monitor_config(config_path: Optional[str] = None) -> Dict[str, Any]:
+    """Loads products/settings from an explicit ``config_path`` or the default search paths."""
+    if not config_path:
+        return load_json_config()
+    try:
+        with open(config_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            print_error(f"Config file '{config_path}' must contain a JSON object.")
+            return {}
+        return data
+    except (OSError, ValueError) as exc:
+        print_error(f"Could not read config file '{config_path}': {exc}")
+        return {}
+
+
+def show_config_path(config_path: Optional[str] = None) -> bool:
+    """Prints the active price-monitor configuration file path (or search locations)."""
+    name = "productos_a_monitorear.json"
+    if config_path:
+        exists = os.path.isfile(config_path)
+        console.print(f"[bold #22d3ee]Config file:[/] {config_path}")
+        if exists:
+            console.print("[#22c55e]✓ Path exists on disk.[/]")
+        else:
+            print_warning(f"Config file '{config_path}' does not exist.")
+        record_result(ToolResult(
+            ok=exists,
+            data={"config_path": config_path, "exists": exists},
+            files=[config_path] if exists else [],
+        ))
+        return exists
+
+    cfg = find_config_file(name)
+    if cfg:
+        console.print(f"[bold #22d3ee]Config file:[/] {cfg}")
+        console.print("[#22c55e]✓ Path exists on disk.[/]")
+        record_result(ToolResult(ok=True, data={"config_path": cfg, "exists": True}, files=[cfg]))
+        return True
+
+    candidates = config_search_paths(name)
+    print_warning("No config file found yet. Copy productos_a_monitorear.example.json to one of:")
+    for candidate in candidates:
+        console.print(f"  • {candidate}")
+    record_result(ToolResult(
+        ok=True,
+        data={"config_path": None, "exists": False, "search_paths": candidates},
+    ))
+    return True
+
+
+def run_price_monitor_job(config_path: Optional[str] = None) -> bool:
     """Executes a single round of price monitoring for all configured products."""
     if not HAS_WEB_DEPS:
         print_error(missing_extra_message("web", "requests/beautifulsoup4"))
@@ -638,12 +696,13 @@ def run_price_monitor_job() -> bool:
     console.print(f"  [bold]Check round:[/bold] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     console.print(f"[cyan]{'═'*50}[/cyan]")
 
-    data     = load_json_config()
+    data     = _load_monitor_config(config_path)
     products = data.get("products", [])
     settings = data.get("settings", {})
 
     if not products:
-        print_warning("No products configured in productos_a_monitorear.json")
+        target = config_path or "productos_a_monitorear.json"
+        print_warning(f"No products configured in {target}")
         return False
 
     for product in products:
@@ -655,7 +714,10 @@ def run_price_monitor_job() -> bool:
     return True
 
 
-def run_continuous_monitor(interval_minutes: int = 60) -> int:
+def run_continuous_monitor(
+    interval_minutes: int = 60,
+    config_path: Optional[str] = None,
+) -> int:
     """Runs the monitor in a continuous loop at the specified interval.
 
     The loop never ends by itself, so the wait between rounds has to be a
@@ -663,11 +725,16 @@ def run_continuous_monitor(interval_minutes: int = 60) -> int:
     let the process exit.
     """
     console.print(f"[bold green]🟢 Monitor started.[/bold green] Checking every {interval_minutes} minute(s)...")
+    call_job = (
+        (lambda: run_price_monitor_job(config_path=config_path))
+        if config_path
+        else run_price_monitor_job
+    )
     try:
-        run_price_monitor_job()
+        call_job()
         while True:
             cancel.sleep(interval_minutes * 60)
-            run_price_monitor_job()
+            call_job()
     except KeyboardInterrupt:
         console.print("\n[yellow]Monitor stopped by user.[/yellow]")
         return 130
@@ -679,14 +746,20 @@ def main() -> None:
     parser.add_argument("--now",       action="store_true", help="Run an immediate check")
     parser.add_argument("--historial", action="store_true", help="View price history")
     parser.add_argument("--interval",  type=int_range(1), default=60, help="Interval in minutes (default: 60)")
+    parser.add_argument(
+        "--config", nargs="?", const="__SHOW__", default=None, metavar="PATH",
+        help="Show resolved config path (without argument) or load products from PATH",
+    )
     args = parser.parse_args()
 
     def _run() -> Any:
+        if args.config == "__SHOW__":
+            return show_config_path()
         if args.historial:
             return mostrar_historial()
         if args.now:
-            return run_price_monitor_job()
-        return run_continuous_monitor(args.interval)
+            return run_price_monitor_job(config_path=args.config)
+        return run_continuous_monitor(args.interval, config_path=args.config)
 
     run_cli(_run)
 

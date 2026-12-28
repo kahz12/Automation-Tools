@@ -13,6 +13,7 @@ from automation_tools.cli.screens.ai import (
 from automation_tools.cli.screens.base import (
     ConfirmModal,
     ExecutionScreen,
+    PathPickerModal,
     ProviderFieldMixin,
     ToolScreen,
     tui_confirm,
@@ -94,6 +95,7 @@ __all__ = [
     "ProviderFieldMixin",
     "ExecutionScreen",
     "ConfirmModal",
+    "PathPickerModal",
     "tui_confirm",
     "ArchiverScreen",
     "CleanerScreen",

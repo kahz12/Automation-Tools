@@ -240,8 +240,17 @@ class VaultScreen(ToolScreen):
         yield Input(placeholder="(optional)", id="out-dir")
 
     def on_mount(self) -> None:
-        """Hides the sections that only apply to the other options."""
+        """Hides inactive sub-sections and advertises $AT_VAULT_PASSWORD when set."""
+        from automation_tools.core.config import get_env_var
+
         self.query_one("#sec-shred").display = False
+        if get_env_var("AT_VAULT_PASSWORD"):
+            self.query_one("#password", Input).placeholder = (
+                "Using $AT_VAULT_PASSWORD (or type to override)"
+            )
+            self.query_one("#password2", Input).placeholder = (
+                "(not required when using $AT_VAULT_PASSWORD)"
+            )
 
     @on(RadioSet.Changed, "#action")
     def _action_changed(self, e: RadioSet.Changed) -> None:
@@ -254,23 +263,27 @@ class VaultScreen(ToolScreen):
 
     async def action_do_run(self) -> None:
         """Validates the password and paths, then encrypts or decrypts."""
+        from automation_tools.core.config import get_env_var
         from automation_tools.tools import vault
 
         path = self._pval(self.query_one("#path", Input))
         if not path:
             self._err("Path is required.")
             return
-        password = self.query_one("#password", Input).value
+        typed_password = self.query_one("#password", Input).value
+        using_env_password = not typed_password and bool(get_env_var("AT_VAULT_PASSWORD"))
+        password = typed_password or (get_env_var("AT_VAULT_PASSWORD") or "")
         if not password:
             self._err("Password is required.")
             return
 
         action = "encrypt" if (self._rval(self.query_one("#action", RadioSet)) or "rb-encrypt") == "rb-encrypt" else "decrypt"
         if action == "encrypt":
-            password2 = self.query_one("#password2", Input).value
-            if password != password2:
-                self._err("Passwords do not match.")
-                return
+            if not using_env_password:
+                password2 = self.query_one("#password2", Input).value
+                if password != password2:
+                    self._err("Passwords do not match.")
+                    return
             # Once the files are sealed the password is all that protects them,
             # so say so while it can still be changed. Pressing RUN again with
             # the same one goes ahead; editing it asks again.

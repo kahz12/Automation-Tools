@@ -29,7 +29,77 @@ from automation_tools.cli.screens.execution import (
     _ConsoleSink,
     tui_confirm,
 )
-from automation_tools.cli.screens.styles import _CSS, _EXEC_CSS, _MODAL_CSS
+from automation_tools.cli.screens.picker import PathPickerModal
+from automation_tools.cli.screens.styles import _CSS, _EXEC_CSS, _MODAL_CSS, _PICKER_CSS
+
+# Multi-path Input widget IDs where Ctrl+O appends instead of replacing.
+_MULTI_PATH_INPUT_IDS = frozenset({
+    "create-sources", "img-inputs", "merge-inputs", "merge-input",
+})
+
+
+def _split_path_list(raw: str) -> list[str]:
+    """Splits a multi-path field cleanly while tolerating commas inside filenames.
+
+    Accepts:
+      - newline-separated paths
+      - quoted items (``"/dir/Smith, John.pdf", /dir/b.pdf``)
+      - backslash-escaped commas (``/dir/a\\,b.pdf, /dir/c.pdf``)
+      - semicolon-separated lists when no unquoted comma is present
+      - classic comma-separated lists (``~/a.pdf, ~/b.pdf``)
+    """
+    text = raw.strip()
+    if not text:
+        return []
+
+    def _clean(item: str) -> str:
+        s = item.strip()
+        if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+            s = s[1:-1].strip()
+        return os.path.expanduser(s) if s else ""
+
+    if "\n" in text:
+        return [p for line in text.splitlines() if (p := _clean(line))]
+
+    def _scan(delimiter: str) -> list[str]:
+        parts: list[str] = []
+        buf: list[str] = []
+        quote: Optional[str] = None
+        i = 0
+        while i < len(text):
+            ch = text[i]
+            if ch == "\\" and quote is None and i + 1 < len(text) and text[i + 1] == delimiter:
+                buf.append(delimiter)
+                i += 2
+                continue
+            if ch in ("'", '"'):
+                if quote is None:
+                    quote = ch
+                    buf.append(ch)
+                elif quote == ch:
+                    quote = None
+                    buf.append(ch)
+                else:
+                    buf.append(ch)
+                i += 1
+                continue
+            if ch == delimiter and quote is None:
+                parts.append("".join(buf))
+                buf = []
+                i += 1
+                continue
+            buf.append(ch)
+            i += 1
+        parts.append("".join(buf))
+        return [p for item in parts if (p := _clean(item))]
+
+    # Prefer ';' as separator when unquoted ';' exists and unquoted ',' does not
+    # (or when every comma is inside quotes/filenames like "a,1.pdf; b,2.pdf").
+    if ";" in text:
+        semi_parts = _scan(";")
+        if len(semi_parts) > 1:
+            return semi_parts
+    return _scan(",")
 
 
 # ── Base tool screen ───────────────────────────────────────────────────────
@@ -49,6 +119,7 @@ class ToolScreen(Screen):
     BINDINGS = [
         Binding("escape", "go_back", "Back"),
         Binding("ctrl+r", "do_run", "Run"),
+        Binding("ctrl+o", "browse_path", "Browse path"),
     ]
 
     def compose(self) -> ComposeResult:
@@ -74,6 +145,32 @@ class ToolScreen(Screen):
     def action_go_back(self) -> None:
         """Returns to the tool list."""
         self.app.pop_screen()
+
+    def action_browse_path(self) -> None:
+        """Opens a visual DirectoryTree modal to fill the focused Input field."""
+        focused = self.focused
+        if not isinstance(focused, Input) or focused.password:
+            self._err("Focus a path field first, then press Ctrl+O to browse.")
+            return
+        self._clear_err()
+        is_multi = focused.id in _MULTI_PATH_INPUT_IDS
+        initial = focused.value
+        if is_multi:
+            existing = _split_path_list(initial)
+            initial = existing[-1] if existing else ""
+
+        def _on_picked(chosen: Optional[str]) -> None:
+            if not chosen:
+                return
+            if is_multi:
+                formatted = f'"{chosen}"' if "," in chosen else chosen
+                current = focused.value.strip()
+                focused.value = f"{current}, {formatted}" if current else formatted
+            else:
+                focused.value = chosen
+            focused.focus()
+
+        self.app.push_screen(PathPickerModal(initial_path=initial), _on_picked)
 
     @on(Button.Pressed, "#back-btn")
     def _on_back(self) -> None:
@@ -133,8 +230,8 @@ class ToolScreen(Screen):
 
     @staticmethod
     def _plist(inp: Input) -> list:
-        """A comma-separated list of paths, each with its ~ expanded."""
-        return [os.path.expanduser(p.strip()) for p in inp.value.split(",") if p.strip()]
+        """Parses a multi-path field, expanding ~ and preserving quoted/escaped commas."""
+        return _split_path_list(inp.value)
 
     @staticmethod
     def _bval(sw: Switch) -> bool:
@@ -142,23 +239,24 @@ class ToolScreen(Screen):
 
     def _int(self, inp: Input, name: str, default: int, low: int,
              high: Optional[int] = None) -> Optional[int]:
-        """A whole-number field, clamped to [low, high]; empty means `default`.
+        """A whole-number field validated against [low, high]; empty means `default`.
 
-        None, with the reason shown on the form, when it is not a number.
-        Falling back to the default instead would run the tool with a value
-        nobody typed: "1O0" MB (a letter O) would quietly become 100.
+        Returns None and displays a clear form error when the input is not a
+        whole number or falls outside the allowed range (never silently clamps).
         """
         raw = inp.value.strip()
         if not raw:
-            value = default
-        else:
-            try:
-                value = int(raw)
-            except ValueError:
-                self._err(f"{name} must be a whole number, not '{raw}'.")
-                return None
-        value = max(low, value)
-        return value if high is None else min(high, value)
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            self._err(f"{name} must be a whole number, not '{raw}'.")
+            return None
+        if value < low or (high is not None and value > high):
+            bounds = f"between {low} and {high}" if high is not None else f"at least {low}"
+            self._err(f"{name} must be {bounds}, not {value}.")
+            return None
+        return value
 
 
 # ── Provider field mixin ────────────────────────────────────────────────────
@@ -273,8 +371,10 @@ __all__ = [
     "_ConsoleSink",
     "_EXEC_CSS",
     "_MODAL_CSS",
+    "_PICKER_CSS",
     "ConfirmModal",
     "ExecutionScreen",
+    "PathPickerModal",
     "ProviderFieldMixin",
     "ToolScreen",
     "tui_confirm",
