@@ -332,9 +332,7 @@ Footer {
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> Optional[bool]:
         """Keeps the home-screen bindings to the home screen."""
-        if action in self._HOME_ONLY_ACTIONS and len(self.screen_stack) > 1:
-            return False
-        return True
+        return not (action in self._HOME_ONLY_ACTIONS and len(self.screen_stack) > 1)
 
     def __init__(self, menu_entries: list, history: list,
                  record_use: Optional[Callable] = None,

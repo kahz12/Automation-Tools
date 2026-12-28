@@ -436,7 +436,7 @@ class ProviderFieldMixin:
         if e.select.id == "provider":
             self.refresh_provider_key_field(str(e.value))
 
-    def _provider_values(self: Any) -> "tuple[str, Optional[str]]":
+    def _provider_values(self: Any) -> tuple[str, Optional[str]]:
         """Returns (provider_name, api_key_or_None) from the two fields.
 
         The name is always a real provider: `allow_blank=False` on the Select

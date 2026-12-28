@@ -94,7 +94,7 @@ def _read_xml_from_zip(
         raise ValueError(f"Unsafe XML declaration (DOCTYPE/ENTITY) in '{member_name}'")
     # Python 3.11+ bundles expat >= 2.4.1, which caps entity expansion (billion
     # laughs, quadratic blowup), and ElementTree never resolves external entities.
-    return ET.fromstring(raw)  # nosec B314
+    return ET.fromstring(raw)  # nosec B314 # noqa: S314
 
 
 def read_docx(path: str) -> List[Block]:
@@ -235,7 +235,7 @@ def read_pptx(path: str) -> List[Block]:
 
 # ── Text readers ─────────────────────────────────────────────────────────────
 def _read_text_file(path: str) -> str:
-    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+    with open(path, encoding="utf-8", errors="replace") as handle:
         return handle.read()
 
 
@@ -291,7 +291,7 @@ def read_markdown(path: str) -> List[Block]:
 
 def read_csv(path: str) -> List[Block]:
     """A .csv becomes a single table block, delimiter sniffed from the file."""
-    with open(path, "r", encoding="utf-8", errors="replace", newline="") as handle:
+    with open(path, encoding="utf-8", errors="replace", newline="") as handle:
         sample = handle.read(8192)
         handle.seek(0)
         try:

@@ -313,9 +313,8 @@ def test_map_concurrent_propagates_cancel_contextvar():
         cancel.check()
         return x
 
-    with cancel.scope(ev):
-        with pytest.raises(cancel.Cancelled):
-            parallel.map_concurrent(list(range(20)), work, workers=4)
+    with cancel.scope(ev), pytest.raises(cancel.Cancelled):
+        parallel.map_concurrent(list(range(20)), work, workers=4)
 
 
 # ── Tools: concurrency, streaming, and AI workflows ──────────────────────────

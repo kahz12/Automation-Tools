@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess  # nosec B404 - runs bash -n syntax check on generated script
 import threading
 from types import SimpleNamespace
@@ -231,7 +232,7 @@ args = ["{{prev_file}}", "--out", "{{work}}/summary.md"]
 [[steps]]
 name = "translate"
 tool = "translator"
-args = ["{{prev_file}}", "--lang", "Spanish", "--out", "{final_out}"]
+args = ["{{prev_file}}", "--lang", "Spanish", "--out", {json.dumps(str(final_out))}]
 """,
         encoding="utf-8",
     )
@@ -417,6 +418,6 @@ def test_completions_include_workflow_subcommands(shell):
     script = completions.generate_completion(shell)
     for cmd in ("preset", "pipeline", "watch"):
         assert cmd in script
-    if shell == "bash":
+    if shell == "bash" and os.name != "nt" and shutil.which("bash"):
         res = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         assert res.returncode == 0, res.stderr

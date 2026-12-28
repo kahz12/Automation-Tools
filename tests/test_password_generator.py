@@ -60,6 +60,8 @@ def test_evaluate_strength_strong_password():
 
 def test_check_pwned_parses_k_anonymity(monkeypatch):
     import hashlib
+    import sys
+    from types import SimpleNamespace
 
     pwd = "hunter2"
     suffix = hashlib.sha1(pwd.encode(), usedforsecurity=False).hexdigest().upper()[5:]
@@ -68,17 +70,21 @@ def test_check_pwned_parses_k_anonymity(monkeypatch):
         status_code = 200
         text = f"{suffix}:42\r\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:1"
 
-    # check_pwned imports `requests` locally, so patch the real module's get.
-    monkeypatch.setattr("requests.get", lambda *a, **k: FakeResp())
+    fake_requests = SimpleNamespace(get=lambda *a, **k: FakeResp(), RequestException=Exception)
+    monkeypatch.setitem(sys.modules, "requests", fake_requests)
     assert pg.check_pwned(pwd) == 42
 
 
 def test_check_pwned_not_found(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
     class FakeResp:
         status_code = 200
         text = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF:1"
 
-    monkeypatch.setattr("requests.get", lambda *a, **k: FakeResp())
+    fake_requests = SimpleNamespace(get=lambda *a, **k: FakeResp(), RequestException=Exception)
+    monkeypatch.setitem(sys.modules, "requests", fake_requests)
     assert pg.check_pwned("whatever") == 0
 
 

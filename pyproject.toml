@@ -133,6 +133,7 @@ python_version = "3.11"
 # Most of the dependencies ship no stubs, and chasing that is not what this
 # check is for.
 ignore_missing_imports = true
+disable_error_code = ["import-untyped"]
 check_untyped_defs = true
 warn_redundant_casts = true
 no_implicit_optional = true

@@ -137,7 +137,7 @@ class ConfirmModal(ModalScreen[bool]):
 
 
 # ── In-flow confirm helper (worker-thread side) ────────────────────────────
-_CURRENT_EXECUTOR: ContextVar[Optional["ExecutionScreen"]] = ContextVar(
+_CURRENT_EXECUTOR: ContextVar[Optional[ExecutionScreen]] = ContextVar(
     "atools_tui_executor", default=None
 )
 

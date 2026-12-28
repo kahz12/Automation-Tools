@@ -244,7 +244,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             raise SystemExit(exit_code(handler(rest)))
         except KeyboardInterrupt:
             console.print()
-            raise SystemExit(130)
+            raise SystemExit(130) from None
         finally:
             sys.argv = old_argv
             console.soft_wrap = old_soft_wrap
@@ -309,7 +309,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         raise SystemExit(exit_code(result))
     except KeyboardInterrupt:
         console.print()
-        raise SystemExit(130)
+        raise SystemExit(130) from None
     finally:
         sys.argv = old_argv
         console.soft_wrap = old_soft_wrap

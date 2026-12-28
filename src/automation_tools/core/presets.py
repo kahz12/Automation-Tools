@@ -51,7 +51,7 @@ class Preset:
         return out
 
     @classmethod
-    def from_dict(cls, name: str, raw: Dict[str, Any]) -> "Preset":
+    def from_dict(cls, name: str, raw: Dict[str, Any]) -> Preset:
         """Builds a Preset from a parsed JSON/TOML table."""
         tool = str(raw.get("tool", "")).strip()
         args_raw = raw.get("args") or []

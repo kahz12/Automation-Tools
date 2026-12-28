@@ -121,7 +121,7 @@ def test_verify_rejects_manifest_path_escape(tmp_path):
 
     try:
         it.verify_manifest(data, str(manifest))
-        assert False, "expected ValueError"
+        raise AssertionError("expected ValueError")
     except ValueError as exc:
         assert "escapes directory" in str(exc)
 

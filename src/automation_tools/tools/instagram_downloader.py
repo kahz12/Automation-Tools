@@ -421,7 +421,7 @@ def _gallery_dl_available() -> bool:
     return importlib.util.find_spec("gallery_dl") is not None
 
 
-def _stop(process: "subprocess.Popen[str]") -> None:
+def _stop(process: subprocess.Popen[str]) -> None:
     process.terminate()
     try:
         process.wait(timeout=5)
@@ -457,7 +457,7 @@ def _download_collection(url: str, media: str, out_root: str, limit: Optional[in
 
     # Reading the pipe blocks, so a thread feeds a queue and this loop stays
     # free to notice a cancellation.
-    lines: "queue.Queue[Optional[str]]" = queue.Queue()
+    lines: queue.Queue[Optional[str]] = queue.Queue()
 
     def _pump() -> None:
         try:

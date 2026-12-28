@@ -137,7 +137,7 @@ def test_old_format_files_still_decrypt(tmp_path):
     legacy = tmp_path / "old.txt.enc"
     legacy.write_bytes(
         vault.MAGIC_V1 + struct.pack(">I", iterations) + salt
-        + Fernet(key).encrypt("texto de antes".encode("utf-8"))
+        + Fernet(key).encrypt(b"texto de antes")
     )
 
     assert vault.run_vault(str(legacy), "decrypt", "vieja", output_dir=str(tmp_path / "dec")) is True
@@ -286,10 +286,9 @@ def test_a_future_format_version_is_reported_not_guessed(tmp_path):
 # ── partial writes ──────────────────────────────────────────────────────────
 def test_atomic_write_leaves_nothing_behind_when_it_fails(tmp_path):
     target = tmp_path / "out.bin"
-    with pytest.raises(RuntimeError):
-        with vault._atomic_write(str(target)) as handle:
-            handle.write(b"half a file")
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError), vault._atomic_write(str(target)) as handle:
+        handle.write(b"half a file")
+        raise RuntimeError("boom")
     assert not target.exists()
     assert list(tmp_path.iterdir()) == []
 

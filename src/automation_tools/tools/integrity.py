@@ -132,7 +132,7 @@ def parse_manifest(manifest_path: str) -> Tuple[str, Dict[str, str]]:
     entries: Dict[str, str] = {}
     algorithm: Optional[str] = None
 
-    with open(manifest_path, "r", encoding="utf-8") as f:
+    with open(manifest_path, encoding="utf-8") as f:
         for line in f:
             line = line.rstrip("\n")
             if not line.strip() or line.lstrip().startswith("#"):

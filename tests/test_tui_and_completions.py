@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess  # nosec B404 - runs bash -n syntax check on generated script
 from types import SimpleNamespace
 
@@ -270,7 +271,7 @@ def test_generate_completion_covers_all_tools(shell):
         assert spec.slug in script
     assert "atools" in script
     assert "automation-tools" in script
-    if shell == "bash":
+    if shell == "bash" and os.name != "nt" and shutil.which("bash"):
         res = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
         assert res.returncode == 0, res.stderr
 

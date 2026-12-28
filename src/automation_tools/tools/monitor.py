@@ -60,7 +60,7 @@ def _throttle(url: str) -> None:
     last = _LAST_REQUEST.get(host, 0.0)
     wait = MIN_INTERVAL_PER_HOST - (now - last)
     if wait > 0:
-        cancel.sleep(wait + random.uniform(0.1, 0.5))  # nosec B311 - retry jitter, not security
+        cancel.sleep(wait + random.uniform(0.1, 0.5))  # nosec B311 # noqa: S311
     _LAST_REQUEST[host] = time.monotonic()
 
 # ─── User-Agents for rotation ───
@@ -260,7 +260,7 @@ def get_headers() -> Dict[str, str]:
     """Returns HTTP headers with a random User-Agent to help avoid anti-scraping blocks.
     """
     return {
-        "User-Agent": random.choice(USER_AGENTS),  # nosec B311 - User-Agent rotation, not security
+        "User-Agent": random.choice(USER_AGENTS),  # nosec B311 # noqa: S311
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Language": "es-CO,es;q=0.9,en-US;q=0.8,en;q=0.7",
         "Accept-Encoding": "gzip, deflate, br",
@@ -638,7 +638,7 @@ def _load_monitor_config(config_path: Optional[str] = None) -> Dict[str, Any]:
     if not config_path:
         return load_json_config()
     try:
-        with open(config_path, "r", encoding="utf-8") as fh:
+        with open(config_path, encoding="utf-8") as fh:
             data = json.load(fh)
         if not isinstance(data, dict):
             print_error(f"Config file '{config_path}' must contain a JSON object.")

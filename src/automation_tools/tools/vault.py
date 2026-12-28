@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import os
 import re
 import struct
-from typing import BinaryIO, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import BinaryIO, Callable, Dict, Iterator, List, Optional, Tuple, cast
 
 from automation_tools.core import cancel, fs, prompt
 from automation_tools.core.cli import ArgumentParser, run_cli
@@ -231,7 +231,7 @@ def _quiet_remove(path: str) -> None:
 def _atomic_write(path: str) -> Iterator[BinaryIO]:
     """Writes through a random temporary sibling with 0o600 permissions and atomic replace."""
     with fs.atomic_write(path, mode="wb", perms=0o600, fsync=True) as handle:
-        yield handle
+        yield cast(BinaryIO, handle)
 
 
 def shred_file(path: str, block: int = 1 << 20) -> None:
@@ -522,7 +522,7 @@ def _password_from_args(args: argparse.Namespace) -> Optional[str]:
         return args.password
     if args.password_file:
         try:
-            with open(args.password_file, "r", encoding="utf-8") as handle:
+            with open(args.password_file, encoding="utf-8") as handle:
                 password = handle.readline().rstrip("\r\n")
         except OSError as e:
             print_error(f"Could not read the password file: {e}")

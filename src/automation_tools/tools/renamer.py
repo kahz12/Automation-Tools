@@ -69,14 +69,13 @@ def get_file_date(filepath: str) -> datetime.datetime:
     ext = os.path.splitext(filepath)[1].lower()
     if HAS_PILLOW and ext in _IMAGE_EXTS:
         # Missing or malformed EXIF date: fall back to the file's mtime.
-        with suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
-            with Image.open(filepath) as img:
-                exif = _read_exif(img)
-                for tag, value in exif.items():
-                    if ExifTags.TAGS.get(tag) == 'DateTimeOriginal':
-                        # Parse EXIF date format
-                        date_taken = datetime.datetime.strptime(value, '%Y:%m:%d %H:%M:%S')
-                        break
+        with suppress(OSError, ValueError, TypeError, KeyError, AttributeError), Image.open(filepath) as img:
+            exif = _read_exif(img)
+            for tag, value in exif.items():
+                if ExifTags.TAGS.get(tag) == 'DateTimeOriginal':
+                    # Parse EXIF date format
+                    date_taken = datetime.datetime.strptime(value, '%Y:%m:%d %H:%M:%S')
+                    break
 
     if not date_taken:
         # Fallback to file system modification time
@@ -501,7 +500,7 @@ def undo_last_rename() -> bool:
 
     history_path = entries[0]
     try:
-        with open(history_path, "r", encoding="utf-8") as fh:
+        with open(history_path, encoding="utf-8") as fh:
             payload = json.load(fh)
         directory = payload["directory"]
         renames = [(item["to"], item["from"]) for item in reversed(payload.get("renames", []))]
@@ -601,9 +600,8 @@ def run_massive_rename(
         record_result(ToolResult(ok=True, data={"applied": 0, "planned": 0, "dry_run": not apply_changes}))
         return True
     ok = _show_and_apply(directory, plan, apply_changes, preview)
-    if ok and apply_changes:
-        if any(os.path.lexists(os.path.join(directory, dst)) for _, dst in plan):
-            _save_rename_history(directory, plan)
+    if ok and apply_changes and any(os.path.lexists(os.path.join(directory, dst)) for _, dst in plan):
+        _save_rename_history(directory, plan)
     record_result(ToolResult(
         ok=ok,
         data={

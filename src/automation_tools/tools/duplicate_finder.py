@@ -91,9 +91,13 @@ def find_duplicates(
             to_full_hash.extend(same_size)
             continue
         quick_groups: Dict[str, List[str]] = defaultdict(list)
+
+        def _quick_one(fp: str, sz: int = size) -> Tuple[str, Optional[str]]:
+            return fp, _quick_hash(fp, sz)
+
         quick_results = parallel.map_concurrent(
             same_size,
-            lambda p, sz=size: (p, _quick_hash(p, sz)),
+            _quick_one,
             workers=workers,
         )
         for fp, qh in quick_results:
@@ -211,7 +215,7 @@ def run_duplicate_finder(
     delete_ok = True
     deleted = 0
     if confirm:
-        for h, paths in duplicates.items():
+        for paths in duplicates.values():
             # Skip the first one (original), delete the rest
             for p in paths[1:]:
                 cancel.check()

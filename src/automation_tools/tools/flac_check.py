@@ -151,7 +151,7 @@ def band_energies(path: str, edges: Sequence[int], ffmpeg: str,
         return {}
 
     labels = [f"a{i}" for i in range(count)]
-    chains = ["asplit=%d%s" % (count, "".join(f"[{label}]" for label in labels))]
+    chains = [f"asplit={count}{''.join(f'[{label}]' for label in labels)}"]
     for index, label in enumerate(labels):
         low, high = edges[index], edges[index + 1]
         chains.append(
@@ -212,7 +212,7 @@ def verify_md5(path: str, stream: StreamInfo, ffmpeg: str) -> Tuple[Optional[boo
     # against a stuck ffmpeg. A small reader thread keeps this one free to
     # watch the deadline, and the bounded queue keeps memory flat (chunks are
     # consumed as they arrive).
-    chunks: "queue.Queue[Optional[bytes]]" = queue.Queue(maxsize=4)
+    chunks: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=4)
     reader_error: list[BaseException] = []
 
     try:

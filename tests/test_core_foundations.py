@@ -49,10 +49,9 @@ def test_core_fs_human_size_and_atomic_write(tmp_path):
 
     target = tmp_path / "data.txt"
     target.write_text("original", encoding="utf-8")
-    with pytest.raises(RuntimeError):
-        with fs.atomic_write(str(target), mode="w") as fh:
-            fh.write("corrupted")
-            raise RuntimeError("abort")
+    with pytest.raises(RuntimeError), fs.atomic_write(str(target), mode="w") as fh:
+        fh.write("corrupted")
+        raise RuntimeError("abort")
     assert target.read_text(encoding="utf-8") == "original"
 
     with fs.atomic_write(str(target), mode="w") as fh:

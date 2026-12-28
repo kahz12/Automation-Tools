@@ -42,7 +42,7 @@ class SafeConsole(Console):
         return True
 
     def _escape_foreign_tags(self, text: str) -> str:
-        def fix(match: "re.Match[str]") -> str:
+        def fix(match: re.Match[str]) -> str:
             """Escapes a [tag] that is not a Rich style, unless it is already escaped."""
             slashes, tag = match.groups()
             if len(slashes) % 2 or self._is_style(tag):
@@ -98,11 +98,17 @@ console: SafeConsole = _ContextSafeConsole()
 
 @contextmanager
 def redirect_console(file: Any, width: int = 100) -> Iterator[SafeConsole]:
-    """Routes everything the tools print in this context into ``file``."""
+    """Routes everything the tools print in this context into ``file``.
+
+    Disables Rich's legacy Windows console mode because redirected output goes
+    to an in-memory sink (ANSI parsed by Textual or tests), never a raw Win32
+    console handle, keeping ANSI emission and exact ``width`` uniform across OSes.
+    """
     target = SafeConsole(
         file=file,
         force_terminal=True,
         color_system="truecolor",
+        legacy_windows=False,
         width=width,
         height=25,
     )

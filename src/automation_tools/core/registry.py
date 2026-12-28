@@ -48,9 +48,7 @@ class ToolSpec:
         """True when all required optional dependencies for this tool exist."""
         if self.required_modules and not all(_module_available(m) for m in self.required_modules):
             return False
-        if self.any_of_modules and not any(_module_available(m) for m in self.any_of_modules):
-            return False
-        return True
+        return not (self.any_of_modules and not any(_module_available(m) for m in self.any_of_modules))
 
     def install_hint(self) -> Optional[str]:
         """Suggested pip command if this tool's optional extra is missing."""

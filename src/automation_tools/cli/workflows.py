@@ -166,20 +166,20 @@ def run_preset_command(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if ns.action == "show":
-        pr = get_preset(ns.name, path=ns.file_path)
-        if pr is None:
+        shown = get_preset(ns.name, path=ns.file_path)
+        if shown is None:
             msg = f"Preset '{ns.name}' not found."
             print_error(msg)
             record_result(ToolResult(ok=False, exit_code=2, error=msg))
             return 2
-        console.print(f"[bold #22d3ee]{pr.name}[/] → [bold]{pr.tool}[/bold]")
-        if pr.description:
-            console.print(f"  {pr.description}")
-        if pr.args:
-            console.print(f"  args: {' '.join(pr.args)}")
-        if pr.fields:
-            console.print(f"  fields: {pr.fields}")
-        record_result(ToolResult(ok=True, data={"name": pr.name, **pr.to_dict()}))
+        console.print(f"[bold #22d3ee]{shown.name}[/] → [bold]{shown.tool}[/bold]")
+        if shown.description:
+            console.print(f"  {shown.description}")
+        if shown.args:
+            console.print(f"  args: {' '.join(shown.args)}")
+        if shown.fields:
+            console.print(f"  fields: {shown.fields}")
+        record_result(ToolResult(ok=True, data={"name": shown.name, **shown.to_dict()}))
         return 0
 
     if ns.action == "delete":

@@ -170,7 +170,7 @@ def undo_from_file(history_path: str) -> bool:
     Returns True only if all of them made it back.
     """
     try:
-        with open(history_path, "r", encoding="utf-8") as f:
+        with open(history_path, encoding="utf-8") as f:
             payload = json.load(f)
     except FileNotFoundError:
         print_error(f"History file not found: {history_path}")
@@ -227,7 +227,7 @@ def undo_last() -> bool:
         return True
     for candidate in files:
         try:
-            with open(candidate, "r", encoding="utf-8") as fh:
+            with open(candidate, encoding="utf-8") as fh:
                 payload = json.load(fh)
             if not isinstance(payload, dict) or "moves" not in payload:
                 raise ValueError("missing moves list")

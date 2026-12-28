@@ -88,6 +88,21 @@ def _normalize_tool(tool_name: str) -> str:
     raise ValueError(f"Unknown tool '{tool_name}' in pipeline.")
 
 
+def _split_shell_tokens(raw: str) -> List[str]:
+    """Splits a command string into tokens without stripping Windows path backslashes."""
+    is_windows = os.name == "nt"
+    tokens = shlex.split(raw, posix=not is_windows)
+    if not is_windows:
+        return tokens
+    cleaned: List[str] = []
+    for tok in tokens:
+        if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"'):
+            cleaned.append(tok[1:-1])
+        else:
+            cleaned.append(tok)
+    return cleaned
+
+
 def load_pipeline(path: str) -> PipelineSpec:
     """Loads a pipeline specification from a ``.toml`` or ``.json`` file."""
     if not os.path.isfile(path):
@@ -109,7 +124,7 @@ def load_pipeline(path: str) -> PipelineSpec:
     steps: List[PipelineStep] = []
     for idx, entry in enumerate(raw_steps, 1):
         if isinstance(entry, str):
-            tokens = shlex.split(entry)
+            tokens = _split_shell_tokens(entry)
             if not tokens:
                 raise ValueError(f"Step {idx} is empty.")
             slug = _normalize_tool(tokens[0])
@@ -120,7 +135,7 @@ def load_pipeline(path: str) -> PipelineSpec:
         slug = _normalize_tool(str(entry["tool"]))
         raw_args = entry.get("args") or []
         if isinstance(raw_args, str):
-            args = shlex.split(raw_args)
+            args = _split_shell_tokens(raw_args)
         elif isinstance(raw_args, list):
             args = [str(a) for a in raw_args]
         else:
@@ -151,7 +166,7 @@ def parse_cli_steps(
     """Parses inline CLI step specs (``"tool arg1 arg2"``) into a ``PipelineSpec``."""
     steps: List[PipelineStep] = []
     for idx, raw in enumerate(step_strings, 1):
-        tokens = shlex.split(raw)
+        tokens = _split_shell_tokens(raw)
         if not tokens:
             raise ValueError(f"Pipeline step {idx} is empty.")
         slug = _normalize_tool(tokens[0])

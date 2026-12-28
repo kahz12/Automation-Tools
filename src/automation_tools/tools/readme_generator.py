@@ -182,12 +182,11 @@ def read_key_files(directory: str, max_files: int = 10) -> str:
                     break
 
                 # Unreadable or not text: leave it out of the sample.
-                with suppress(OSError, ValueError):
-                    with open(filepath, 'r', encoding='utf-8') as file:
-                        # Read up to 10KB per file and redact secrets before sending to an LLM.
-                        file_content = redact_secrets(file.read(10240))
-                        content.append(f"\n--- Content of {f} ---\n{file_content}\n")
-                        files_read += 1
+                with suppress(OSError, ValueError), open(filepath, encoding='utf-8') as file:
+                    # Read up to 10KB per file and redact secrets before sending to an LLM.
+                    file_content = redact_secrets(file.read(10240))
+                    content.append(f"\n--- Content of {f} ---\n{file_content}\n")
+                    files_read += 1
 
         if files_read >= max_files:
             break

@@ -119,7 +119,7 @@ def atomic_write(
         if newline is not None:
             open_kwargs["newline"] = newline
 
-    handle = tempfile.NamedTemporaryFile(**open_kwargs)
+    handle = tempfile.NamedTemporaryFile(**open_kwargs)  # noqa: SIM115
     tmp_path = handle.name
     try:
         if perms is not None and os.name == "posix":

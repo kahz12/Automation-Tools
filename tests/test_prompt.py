@@ -35,9 +35,8 @@ def test_a_backend_takes_over_while_it_is_installed():
 
 
 def test_the_backend_is_removed_even_when_the_block_raises():
-    with pytest.raises(RuntimeError):
-        with prompt.confirm_backend(lambda m, d: True):
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError), prompt.confirm_backend(lambda m, d: True):
+        raise RuntimeError("boom")
     assert prompt.current_backend() is None
 
 
@@ -75,14 +74,14 @@ def test_redirect_console_puts_the_console_back():
     with logger.redirect_console(io.StringIO()):
         assert logger.console.width == 100
         assert logger.console.is_terminal is True
+        assert logger.console.legacy_windows is False
     assert (logger.console.file, logger.console.width, logger.console.is_terminal) == before
 
 
 def test_the_console_is_restored_even_when_the_tool_blows_up():
     original = logger.console.file
-    with pytest.raises(ValueError):
-        with logger.redirect_console(io.StringIO()):
-            raise ValueError("boom")
+    with pytest.raises(ValueError), logger.redirect_console(io.StringIO()):
+        raise ValueError("boom")
     assert logger.console.file is original
 
 

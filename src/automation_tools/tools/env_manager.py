@@ -83,7 +83,7 @@ def _parse_env_file(filepath: str) -> List[Tuple[Optional[str], Optional[str], s
     """
     lines_parsed: List[Tuple[Optional[str], Optional[str], str]] = []
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             raw_lines = [line.rstrip("\r\n") for line in f]
     except OSError as e:
         print_error(f"Failed to read {filepath}: {e}")

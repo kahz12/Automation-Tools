@@ -28,7 +28,7 @@ def _history_file() -> str:
 
 def _load_history() -> List[str]:
     try:
-        with open(_history_file(), "r", encoding="utf-8") as f:
+        with open(_history_file(), encoding="utf-8") as f:
             history = json.load(f)
     except (OSError, ValueError):  # missing, unreadable or not JSON
         return []
@@ -41,9 +41,11 @@ def _load_history() -> List[str]:
 
 def _save_history(names: List[str]) -> None:
     # History is a convenience: failing to save it must not break the menu.
-    with suppress(OSError):
-        with atomic_write(_history_file(), mode="w", encoding="utf-8", fsync=False, create_parents=True) as f:
-            json.dump(names[:HISTORY_MAX], f)
+    with (
+        suppress(OSError),
+        atomic_write(_history_file(), mode="w", encoding="utf-8", fsync=False, create_parents=True) as f,
+    ):
+        json.dump(names[:HISTORY_MAX], f)
 
 
 def _record_use(name: str) -> None:

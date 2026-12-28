@@ -22,7 +22,7 @@ CHUNK_CHARS = 12000
 def read_file(filepath: str) -> Optional[str]:
     """Reads the entire content of a text file (UTF-8)."""
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             return f.read()
     except (OSError, UnicodeDecodeError) as e:
         print_error(f"Error reading file: {e}")
@@ -158,7 +158,7 @@ Strict rules:
 
     translated_parts = [
         lead + cache[key]
-        for (lead, _body), key in zip(split_chunks, chunk_keys)
+        for (lead, _body), key in zip(split_chunks, chunk_keys, strict=True)
     ]
     translation = "".join(translated_parts)
 

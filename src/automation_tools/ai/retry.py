@@ -108,7 +108,7 @@ def with_retry(
                 header_delay = retry_after_seconds(e)
                 wait = header_delay if header_delay is not None else backoff
                 if use_jitter > 0:
-                    wait += random.uniform(0.0, wait * use_jitter)  # nosec B311 - retry jitter
+                    wait += random.uniform(0.0, wait * use_jitter)  # nosec B311 # noqa: S311
                 print_warning(
                     f"{label} busy. Retrying {attempt}/{max_retries - 1} in {wait:.1f}s…"
                 )

@@ -190,9 +190,8 @@ _UNREADABLE_ZIP = (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedErro
 def _zip_kind(path: str) -> str:
     """Looks inside a zip to tell docx/xlsx/odt/apk apart from a plain archive."""
     # Truncated or encrypted: the PK header is still all we can honestly say.
-    with suppress(*_UNREADABLE_ZIP):
-        with zipfile.ZipFile(path) as archive:
-            return _kind_from_archive(archive)
+    with suppress(*_UNREADABLE_ZIP), zipfile.ZipFile(path) as archive:
+        return _kind_from_archive(archive)
     return "zip"
 
 

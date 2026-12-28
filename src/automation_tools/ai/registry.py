@@ -122,7 +122,7 @@ def _is_local_url(url: Optional[str]) -> bool:
     if not url:
         return False
     host = (urlparse(url).hostname or "").lower()
-    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local")
+    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local")  # noqa: S104
 
 
 def providers_with(capability: Capability) -> List[str]:

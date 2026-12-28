@@ -46,7 +46,7 @@ def extract_text_from_pdf(filepath: str) -> Optional[str]:
 def extract_text_from_txt(filepath: str) -> Optional[str]:
     """Reads text from a plain text file (UTF-8)."""
     try:
-        with open(filepath, 'r', encoding='utf-8') as f:
+        with open(filepath, encoding='utf-8') as f:
             return f.read()
     except (OSError, UnicodeDecodeError) as e:
         print_error(f"Error reading text file: {e}")

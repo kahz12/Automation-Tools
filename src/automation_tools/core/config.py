@@ -172,7 +172,7 @@ def load_json_config(filename: str = "productos_a_monitorear.json") -> Dict[str,
         return {"settings": default_settings, "products": []}
 
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             data = json.load(f)
             
         # Handle cases where the file might just be a list of products.

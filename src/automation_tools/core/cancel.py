@@ -174,7 +174,7 @@ def interruptible(
     return outcome["result"]
 
 
-def _terminate(process: "subprocess.Popen[Any]") -> None:
+def _terminate(process: subprocess.Popen[Any]) -> None:
     """Ends a process and, where the platform allows, everything it started.
 
     The children matter: yt-dlp hands the real work to ffmpeg, and `soffice` is
@@ -206,7 +206,7 @@ def run(
     timeout: Optional[float] = None,
     on_line: Optional[Callable[[str], None]] = None,
     **kwargs: Any,
-) -> "subprocess.CompletedProcess[Any]":
+) -> subprocess.CompletedProcess[Any]:
     """`subprocess.run` whose process dies with the run.
 
     `on_line` receives each line of output, and only when something can cancel
@@ -287,7 +287,7 @@ def run(
     return subprocess.CompletedProcess(command, code, stdout, stderr)
 
 
-def _pump_lines(process: "subprocess.Popen[Any]", on_line: Callable[[str], None]) -> None:
+def _pump_lines(process: subprocess.Popen[Any], on_line: Callable[[str], None]) -> None:
     with suppress(OSError, ValueError):  # The pipe went away with the process.
         if process.stdout is None:  # Popen was called without stdout=PIPE
             raise RuntimeError("the process has no stdout pipe")

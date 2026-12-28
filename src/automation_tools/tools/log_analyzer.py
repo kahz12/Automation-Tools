@@ -51,7 +51,7 @@ def _scan_file(file_path: str, regexes: "List[Pattern[str]]", report: Optional[T
     matches = 0
     shown = 0
     try:
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+        with open(file_path, encoding="utf-8", errors="replace") as f:
             for line_num, line in enumerate(f, 1):
                 cancel.check()
                 line = line.strip()
@@ -117,7 +117,7 @@ def run_log_analyzer(
     report: Optional[TextIO] = None
     if out_path:
         try:
-            report = open(out_path, "w", encoding="utf-8")
+            report = open(out_path, "w", encoding="utf-8")  # noqa: SIM115
         except OSError as e:
             print_error(f"Error saving report to {escape(out_path)}: {escape(str(e))}")
             return False
